@@ -23,6 +23,11 @@ export interface IContainerBinderOptions {
   itemsAreEqual?: (prev: unknown, next: unknown, index: number) => boolean;
   /** Предел смещения прилипшего элемента. */
   getStickyLimit: (index: number) => number | undefined;
+  /**
+   * Физических пикселей в точке: позиции контейнеров встают на сетку экрана.
+   * Без него — 1, точка считается пикселем.
+   */
+  pixelRatio?: number;
 }
 
 /** Запрошенные строки и границы подрезки на текущем проходе. */
@@ -217,6 +222,7 @@ export class ContainerBinder {
       size: metrics.getSize(request.index),
       viewportTop: clipTop,
       viewportEnd: clipEnd,
+      pixelRatio: this.options.pixelRatio ?? 1,
     });
 
     const previousPosition = store.peek(`containerPosition${id}`);
@@ -283,6 +289,7 @@ export class ContainerBinder {
         size: metrics.getSize(request.index),
         viewportTop: clipTop,
         viewportEnd: clipEnd,
+        pixelRatio: this.options.pixelRatio ?? 1,
       });
 
       store.set(`containerClipped${id}`, placement.clipped);

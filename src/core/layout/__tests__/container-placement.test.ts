@@ -12,14 +12,19 @@ const place = (overrides = {}) =>
     size: 100,
     viewportTop: 900,
     viewportEnd: 1400,
+    pixelRatio: 3,
     ...overrides,
   });
 
 describe("roundLayout", () => {
   it("срезает шум последних битов float", () => {
     // Иначе каждый контейнер перерисовывался бы на каждом измерении.
-    expect(roundLayout(259.99999999999997)).toBe(260);
-    expect(roundLayout(120.456)).toBe(120.46);
+    expect(roundLayout(259.99999999999997, 3)).toBe(260);
+  });
+
+  it("ставит значение на ближайший физический пиксель", () => {
+    expect(roundLayout(120.456, 3) * 3).toBe(361);
+    expect(roundLayout(100.42, 2.625) * 2.625).toBeCloseTo(264, 9);
   });
 });
 
@@ -72,6 +77,6 @@ describe("resolveContainerPlacement — особые случаи", () => {
   });
 
   it("отдаёт настоящий размер ожидающему", () => {
-    expect(place({ pending: true, size: 92.4 }).size).toBe(92.4);
+    expect(place({ pending: true, size: 277 / 3 }).size).toBe(277 / 3);
   });
 });

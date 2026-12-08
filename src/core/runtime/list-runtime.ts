@@ -333,6 +333,7 @@ export class ListRuntime<TItem> {
         (this.props.itemsAreEqual?.(prev as TItem, next as TItem, index) ??
           false),
       getStickyLimit: index => this.sticky.getLimitOf(index),
+      pixelRatio: props.pixelRatio,
     });
 
     this.endSpace = new AnchoredEndSpace({

@@ -11,15 +11,26 @@ import type { AnchorListStickyEdge } from "../../types";
 export const MEASURE_OFFSCREEN = -100000;
 
 /**
- * Округление раскладки перед записью в сигналы.
+ * Округление раскладки к физическому пикселю перед записью в сигналы.
  *
- * Префиксные суммы пересчитываются с разного «грязного» индекса и дают
- * результат, различающийся в последних битах float. Стор сравнивает значения,
- * и такая разница заставляла перерисовываться каждый контейнер на каждом
- * измерении — при том, что на экране не двигалось ничего.
+ * Зачем к пикселю, а не к сотым: позиция строки — сумма размеров всех строк
+ * выше, и среди них есть оценки неизмеренных — средние по типу, дробные. Без
+ * округления видимые строки встают между пикселями, а нативный слой округляет
+ * края узла по его абсолютной позиции: низ строки — от верха плюс сырая высота
+ * содержимого, верх соседа — от его собственной позиции. Расходятся они на
+ * пиксель, и между строками проступает фон списка — щель в 1px, мелькающая
+ * на прокрутке. Замерить её нельзя: разница меньше порога шума замеров. На
+ * сетке округление от позиции не зависит, и строка рисуется той высоты, какой
+ * её измерили.
+ *
+ * Заодно срезается шум последних битов float: префиксные суммы,
+ * пересчитанные с разного «грязного» индекса, отличались в них, и стор будил
+ * каждый контейнер на каждом измерении — хотя на экране не двигалось ничего.
+ *
+ * @param pixelRatio физических пикселей в точке (`PixelRatio.get()`).
  */
-export const roundLayout = (value: number): number =>
-  Math.round(value * 100) / 100;
+export const roundLayout = (value: number, pixelRatio: number): number =>
+  Math.round(value * pixelRatio) / pixelRatio;
 
 /** Что известно о строке к моменту раскладки её контейнера. */
 export interface IContainerPlacementParams {
@@ -33,6 +44,8 @@ export interface IContainerPlacementParams {
   size: number;
   viewportTop: number;
   viewportEnd: number;
+  /** Физических пикселей в точке: позиции встают на сетку экрана. */
+  pixelRatio: number;
 }
 
 /** Куда встаёт контейнер и нужно ли подрезать его содержимое. */
@@ -73,9 +86,12 @@ export const resolveContainerPlacement = ({
   size,
   viewportTop,
   viewportEnd,
+  pixelRatio,
 }: IContainerPlacementParams): IContainerPlacement => {
-  const resolvedPosition = pending ? MEASURE_OFFSCREEN : roundLayout(position);
-  const resolvedSize = roundLayout(size);
+  const resolvedPosition = pending
+    ? MEASURE_OFFSCREEN
+    : roundLayout(position, pixelRatio);
+  const resolvedSize = roundLayout(size, pixelRatio);
   const outOfView =
     resolvedPosition + resolvedSize <= viewportTop ||
     resolvedPosition >= viewportEnd;

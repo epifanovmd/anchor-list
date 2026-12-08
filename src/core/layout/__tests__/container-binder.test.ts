@@ -228,3 +228,64 @@ describe("ContainerBinder — освобождение контейнеров", 
     expect(store.peek("containerItemKey0")).toBeUndefined();
   });
 });
+
+describe("ContainerBinder — пиксельная сетка", () => {
+  // Плотность Android-эмулятора Pixel: 1 dp = 2.625 физического пикселя.
+  const RATIO = 2.625;
+  // Высота, которую отдаёт замер нативного узла: ровно 315 физических пикселей.
+  const MEASURED = 315 / RATIO;
+
+  const createGridBinder = () => {
+    const store = new ListStore();
+    const metrics = new ListMetrics({ estimatedItemSize: ITEM_SIZE });
+    const keys = ["k0", "k1", "k2"];
+
+    metrics.setItems(keys, ["", "", ""]);
+    // Над видимыми строками — неизмеренная, с дробной оценкой: средним по типу.
+    metrics.setFixedSize("k0", 100.42);
+    metrics.setFixedSize("k1", MEASURED);
+    metrics.setFixedSize("k2", MEASURED);
+
+    const binder = new ContainerBinder({
+      store,
+      metrics,
+      pool: new ContainerPool(),
+      getItem: index => ({ id: keys[index] }),
+      getStickyLimit: () => undefined,
+      pixelRatio: RATIO,
+    });
+
+    return { store, binder };
+  };
+
+  it("ставит строки на целые физические пиксели, когда выше лежит дробная оценка", () => {
+    const { store, binder } = createGridBinder();
+
+    bind(binder, [request(1), request(2)]);
+
+    // Строка между пикселями округляется нативным слоем по-своему, и её край
+    // расходится с соседом на пиксель: на экране — щель фоном списка.
+    for (const id of [0, 1]) {
+      const physical = (store.peek(`containerPosition${id}`) as number) * RATIO;
+
+      expect(Math.abs(physical - Math.round(physical))).toBeLessThan(1e-6);
+    }
+  });
+
+  it("соседние строки смыкаются без щели после нативного округления", () => {
+    const { store, binder } = createGridBinder();
+    // Сырая высота содержимого до округления: замер на целом пикселе дал 315.
+    const raw = 314.74;
+
+    bind(binder, [request(1), request(2)]);
+
+    const top = (store.peek("containerPosition0") as number) * RATIO;
+    const next = (store.peek("containerPosition1") as number) * RATIO;
+    // Нативный слой округляет края по абсолютной позиции: низ строки — от
+    // её верха плюс сырая высота, верх соседа — от его собственной позиции.
+    const renderedBottom = Math.round(top + raw);
+    const nextTop = Math.round(next);
+
+    expect(nextTop - renderedBottom).toBe(0);
+  });
+});

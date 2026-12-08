@@ -40,6 +40,11 @@ export interface IAnchorListRuntimeProps<TItem> {
   /** Зазор перед конкретной строкой; перекрывает общий. */
   getItemGap?: (item: TItem, index: number) => number;
   drawDistance: number;
+  /**
+   * Физических пикселей в точке (`PixelRatio.get()`): позиции строк встают на
+   * сетку экрана. Читается при создании ядра.
+   */
+  pixelRatio?: number;
   recycleItems?: boolean;
   itemsAreEqual?: (prev: TItem, next: TItem, index: number) => boolean;
 

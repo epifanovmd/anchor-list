@@ -11,6 +11,7 @@ import React, {
 import {
   I18nManager,
   LayoutChangeEvent,
+  PixelRatio,
   Platform,
   StyleSheet,
   View,
@@ -232,7 +233,13 @@ const AnchorListInner = <TItem,>(
   // Ядру уходят те же наборы, что и дереву: разойдясь, они посчитали бы
   // активный якорь и его смещение от разных кромок.
   const runtimeProps = createRuntimeProps({ ...props, sticky: stickyConfigs });
-  const [runtime] = useState(() => new ListRuntime<TItem>(store, runtimeProps));
+  const [runtime] = useState(
+    () =>
+      new ListRuntime<TItem>(store, {
+        ...runtimeProps,
+        pixelRatio: PixelRatio.get(),
+      }),
+  );
 
   // Пропы применяются после коммита, а не в теле рендера: пересчёт пишет
   // сигналы, а те обновляют состояние контейнеров — во время рендера React
