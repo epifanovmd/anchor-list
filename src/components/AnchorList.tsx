@@ -83,6 +83,9 @@ const SCROLL_EVENT_THROTTLE = 1;
  */
 const KEYBOARD_DISMISS_MODE = Platform.OS === "ios" ? "interactive" : "on-drag";
 
+/** Нативное удержание позиции: опора — якорь компенсации, первый ребёнок. */
+const NATIVE_MVCP = { minIndexForVisible: 0 };
+
 /**
  * Предупреждение о неподдержанном сочетании; печатается один раз на процесс.
  *
@@ -379,6 +382,15 @@ const AnchorListInner = <TItem,>(
     () => store.peek("readyToRender") ?? false,
   );
 
+  /** Окно после мгновенного перехода: строка цели держится на месте. */
+  const holdPosition = useSyncExternalStore(
+    useCallback(
+      (onChange: () => void) => store.listen("holdPosition", onChange),
+      [store],
+    ),
+    () => store.peek("holdPosition") ?? false,
+  );
+
   // Компенсацию делает сам ScrollView: программный скролл посреди жеста гасит
   // и жест, и инерцию.
   //
@@ -388,14 +400,19 @@ const AnchorListInner = <TItem,>(
   // список встаёт на доли точки ниже просимого, снимок позиции запоминает
   // промах, и следующее открытие берёт его за цель. Абсолютным смещением до
   // показа распоряжается кто-то один.
+  //
+  // После мгновенного перехода компенсация нужна и без пропа: строки над
+  // целью монтируются уже после переезда, и без неё цель уезжает на разницу
+  // их оценок и замеров — см. `ListRuntime.shouldCompensateSize`.
   const nativeMaintainVisibleContentPosition = useMemo(
     () =>
       revealed &&
       (maintainVisibleContentPosition?.data ||
-        maintainVisibleContentPosition?.size)
-        ? { minIndexForVisible: 0 }
+        maintainVisibleContentPosition?.size ||
+        holdPosition)
+        ? NATIVE_MVCP
         : undefined,
-    [maintainVisibleContentPosition, revealed],
+    [maintainVisibleContentPosition, revealed, holdPosition],
   );
 
   // Всё, чем список не распоряжается сам, — как есть во внутренний ScrollView.

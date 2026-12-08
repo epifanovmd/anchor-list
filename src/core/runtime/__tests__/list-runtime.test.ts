@@ -11,6 +11,9 @@ import type { IAnchorListRuntimeProps } from "../runtime-props";
 const ITEM_SIZE = 100;
 const SCROLL_LENGTH = 500;
 
+globalThis.cancelAnimationFrame = (id: number | null | undefined) =>
+  clearTimeout(id ?? undefined);
+
 interface IRow {
   id: string;
   size: number;
@@ -275,6 +278,8 @@ describe("ListRuntime — координаты шапки", () => {
     expect(runtime.getPositionAtIndex(10)).toBe(1084);
 
     runtime.scrollToIndex({ index: 10 });
+    // Дальний переход ждёт отрисовки строк цели.
+    jest.advanceTimersByTime(16 * 8);
     expect(adapter.scrollToOffset).toHaveBeenLastCalledWith(1084, false);
 
     runtime.setScroll(1084);
@@ -1207,6 +1212,7 @@ describe("ListRuntime — кромки и скролл", () => {
     runtime.scrollToOffset(300);
     runtime.scrollToEnd();
     runtime.scrollToIndex({ index: 10 });
+    jest.advanceTimersByTime(16 * 8);
 
     expect(adapter.scrollToOffset).toHaveBeenCalledWith(300, false);
     expect(adapter.scrollToEnd).toHaveBeenCalledWith(false);
@@ -1261,6 +1267,7 @@ describe("ListRuntime — кромки и скролл", () => {
     const { runtime, adapter } = createRuntime();
 
     runtime.scrollToIndex({ index: 10, viewPosition: 1 });
+    jest.advanceTimersByTime(16 * 8);
 
     // Низ элемента у нижней кромки: 1000 + 100 - 500.
     expect(adapter.scrollToOffset).toHaveBeenCalledWith(600, false);
@@ -1271,6 +1278,7 @@ describe("ListRuntime — кромки и скролл", () => {
 
     runtime.setHeaderSize(60);
     runtime.scrollToIndex({ index: 10 });
+    jest.advanceTimersByTime(16 * 8);
 
     // Элементы лежат под шапкой: без её высоты элемент уезжает ниже кромки.
     expect(adapter.scrollToOffset).toHaveBeenCalledWith(1060, false);
@@ -1281,6 +1289,7 @@ describe("ListRuntime — кромки и скролл", () => {
 
     runtime.setHeaderSize(60);
     runtime.scrollToKey({ key: "k10" });
+    jest.advanceTimersByTime(16 * 8);
 
     expect(adapter.scrollToOffset).toHaveBeenCalledWith(1060, false);
   });
@@ -1466,6 +1475,7 @@ describe("ListRuntime — чтение и адресация по ключу", (
     const { runtime, adapter } = createRuntime();
 
     expect(runtime.scrollToKey({ key: "k10" })).toBe(true);
+    jest.advanceTimersByTime(16 * 8);
     expect(adapter.scrollToOffset).toHaveBeenCalledWith(1000, false);
   });
 
@@ -2171,5 +2181,269 @@ describe("ListRuntime — снап", () => {
     runtime.onGestureBegin();
 
     expect(store.peek("snapOffsets")).toBe(before);
+  });
+});
+
+describe("ListRuntime — переход без анимации", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    globalThis.requestAnimationFrame = (callback: FrameRequestCallback) =>
+      setTimeout(() => callback(0), 16) as unknown as number;
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("сначала монтирует строки цели и только потом двигает скролл", () => {
+    const { store, runtime, adapter } = createRuntime();
+
+    runtime.scrollToIndex({ index: 20 });
+
+    // Скролл, уехавший раньше строк, показывает пустой экран, пока до них не
+    // дойдёт отрисовка: на устройстве это три кадра фоном списка.
+    expect(adapter.scrollToOffset).not.toHaveBeenCalled();
+    expect(boundKeys(store)).toEqual(
+      expect.arrayContaining(["k20", "k21", "k22", "k23", "k24"]),
+    );
+
+    nextFrame();
+    nextFrame();
+
+    expect(adapter.scrollToOffset).toHaveBeenCalledWith(2000, false);
+  });
+
+  it("не снимает видимые строки, пока скролл ещё не уехал", () => {
+    const { store, runtime } = createRuntime();
+
+    runtime.scrollToIndex({ index: 20 });
+
+    // Иначе пустым становится уже текущий экран.
+    expect(boundKeys(store)).toEqual(
+      expect.arrayContaining(["k0", "k1", "k2", "k3", "k4"]),
+    );
+  });
+
+  it("ставит цель по замерам, пришедшим до переезда", () => {
+    // Размер известен заранее у всех, кроме цели: её высоту даст только замер.
+    const { runtime, adapter } = createRuntime(rows(40), {
+      getFixedItemSize: item => (item.id === "k20" ? undefined : item.size),
+    });
+
+    runtime.scrollToIndex({ index: 20, viewPosition: 1 });
+    // Строка цели отрисовалась и измерилась выше оценки.
+    runtime.setItemSize("k20", 150);
+    jest.advanceTimersByTime(16 * 8);
+
+    // Низ строки у нижней кромки: 2000 + 150 - 500, а не по оценке 1600.
+    expect(adapter.scrollToOffset).toHaveBeenLastCalledWith(1650, false);
+    expect(adapter.scrollToOffset).toHaveBeenCalledTimes(1);
+  });
+
+  it("не ждёт дольше нескольких кадров, если замеры не пришли", () => {
+    const { runtime, adapter } = createRuntime(rows(40), {
+      getFixedItemSize: undefined,
+    });
+
+    runtime.scrollToIndex({ index: 20 });
+    jest.advanceTimersByTime(16 * 8);
+
+    expect(adapter.scrollToOffset).toHaveBeenCalledTimes(1);
+  });
+
+  it("переход внутри смонтированного запаса выполняется сразу", () => {
+    const { runtime, adapter } = createRuntime(rows(40), { drawDistance: 300 });
+
+    runtime.scrollToIndex({ index: 1 });
+
+    expect(adapter.scrollToOffset).toHaveBeenCalledWith(100, false);
+  });
+
+  it("жест отменяет переход, который ещё не начался", () => {
+    const { runtime, adapter } = createRuntime();
+
+    runtime.scrollToIndex({ index: 20 });
+    runtime.onGestureBegin();
+    jest.advanceTimersByTime(16 * 8);
+
+    expect(adapter.scrollToOffset).not.toHaveBeenCalled();
+  });
+
+  it("новый переход заменяет отложенный", () => {
+    const { runtime, adapter } = createRuntime();
+
+    runtime.scrollToIndex({ index: 20 });
+    runtime.scrollToIndex({ index: 30 });
+    jest.advanceTimersByTime(16 * 8);
+
+    expect(adapter.scrollToOffset).toHaveBeenCalledTimes(1);
+    expect(adapter.scrollToOffset).toHaveBeenCalledWith(3000, false);
+  });
+
+  describe("строка, к которой перешли, остаётся на месте", () => {
+    const land = () => {
+      const created = createRuntime(rows(40), { getFixedItemSize: undefined });
+      const { runtime } = created;
+
+      // Список показан: первый экран измерен.
+      for (let index = 0; index < 6; index++) {
+        runtime.setItemSize(`k${index}`, 100);
+      }
+      nextFrame();
+      runtime.scrollToIndex({ index: 20 });
+      for (let index = 20; index < 26; index++) {
+        runtime.setItemSize(`k${index}`, 100);
+      }
+      nextFrame();
+      nextFrame();
+      runtime.setScroll(2000);
+
+      return created;
+    };
+
+    it("пока доезжают замеры строк выше неё", () => {
+      const { store, runtime, adapter } = land();
+
+      expect(adapter.scrollToOffset).toHaveBeenCalledWith(2000, false);
+
+      // Строки над целью монтируются после переезда, и их оценки расходятся
+      // с замером: без компенсации цель уезжает на разницу у всех на глазах.
+      runtime.setItemSize("k18", 200);
+      nextFrame();
+
+      expect(store.peek("scrollAdjust")).toBe(100);
+    });
+
+    it("но не после жеста", () => {
+      const { store, runtime } = land();
+
+      runtime.onGestureBegin();
+      runtime.setItemSize("k18", 200);
+      nextFrame();
+
+      expect(store.peek("scrollAdjust")).toBe(0);
+    });
+
+    it("просит нативный слой держать позицию на время окна", () => {
+      const { store, runtime } = land();
+
+      // Компенсацию выполняет ScrollView, а без пропа удержания она у него
+      // выключена: ядро посчитало бы сдвиг, а на экране не сдвинулось бы ничего.
+      expect(store.peek("holdPosition")).toBe(true);
+
+      jest.advanceTimersByTime(2000);
+      expect(store.peek("holdPosition")).toBe(false);
+
+      runtime.scrollToIndex({ index: 30 });
+      jest.advanceTimersByTime(16 * 8);
+      expect(store.peek("holdPosition")).toBe(true);
+
+      runtime.onGestureBegin();
+      expect(store.peek("holdPosition")).toBe(false);
+    });
+
+    it("держит, пока замеры над целью продолжают приходить", () => {
+      const { store, runtime } = land();
+
+      // Строки запаса домонтируются, когда скролл встал, — позже первого окна.
+      for (let step = 0; step < 4; step++) {
+        jest.advanceTimersByTime(300);
+        runtime.setItemSize(`k${17 - step}`, 150);
+      }
+      nextFrame();
+
+      expect(store.peek("holdPosition")).toBe(true);
+      expect(store.peek("scrollAdjust")).toBe(200);
+    });
+
+    it("и не дольше короткого окна после переезда", () => {
+      const { store, runtime } = land();
+
+      jest.advanceTimersByTime(2000);
+      runtime.setItemSize("k18", 200);
+      nextFrame();
+
+      expect(store.peek("scrollAdjust")).toBe(0);
+    });
+  });
+});
+
+describe("ListRuntime — дальний анимированный переход", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    globalThis.requestAnimationFrame = (callback: FrameRequestCallback) =>
+      setTimeout(() => callback(0), 16) as unknown as number;
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("прыгает к цели и доезжает последние полтора экрана анимацией", () => {
+    const { runtime, adapter } = createRuntime(rows(400));
+
+    runtime.scrollToIndex({ index: 300, animated: true });
+    jest.advanceTimersByTime(16 * 8);
+
+    // Анимация через сотни экранов обгоняет любую отрисовку: весь путь — фон
+    // списка. Видна только последняя часть пути, и она успевает рисоваться.
+    expect(adapter.scrollToOffset).toHaveBeenNthCalledWith(1, 29250, false);
+
+    runtime.setScroll(29250);
+    jest.advanceTimersByTime(16 * 2);
+
+    expect(adapter.scrollToOffset).toHaveBeenNthCalledWith(2, 30000, true);
+  });
+
+  it("назад — так же, с другой стороны цели", () => {
+    const { runtime, adapter } = createRuntime(rows(400));
+
+    runtime.setScroll(35000);
+    jest.advanceTimersByTime(200);
+    runtime.scrollToIndex({ index: 10, animated: true });
+    jest.advanceTimersByTime(16 * 8);
+
+    expect(adapter.scrollToOffset).toHaveBeenNthCalledWith(1, 1750, false);
+  });
+
+  it("близкую цель доводит одной анимацией", () => {
+    const { runtime, adapter } = createRuntime(rows(400));
+
+    runtime.scrollToIndex({ index: 8, animated: true });
+
+    expect(adapter.scrollToOffset).toHaveBeenCalledTimes(1);
+    expect(adapter.scrollToOffset).toHaveBeenCalledWith(800, true);
+  });
+
+  it("к далёкому концу — тоже прыжком и анимацией", () => {
+    const { runtime, adapter } = createRuntime(rows(400));
+
+    runtime.setContentSize(40000);
+    runtime.scrollToEnd(true);
+    jest.advanceTimersByTime(16 * 8);
+
+    expect(adapter.scrollToOffset).toHaveBeenNthCalledWith(1, 38750, false);
+
+    runtime.setScroll(38750);
+    jest.advanceTimersByTime(16 * 2);
+
+    expect(adapter.scrollToEnd).toHaveBeenCalledWith(true);
+  });
+
+  it("стартовая позиция не теряет замер контента, пришедший посреди пересчёта", () => {
+    const { runtime, adapter } = createRuntime(rows(40), {
+      getFixedItemSize: undefined,
+      initialScroll: { type: "key", key: "k20" },
+    });
+
+    // Первые замеры строк: пересчёт отложен до кадра.
+    runtime.setItemSize("k0", 150);
+    // Единственный замер контента приходит именно сейчас — нативный слой уже
+    // догнал сумму строк, и другого замера не будет: высота больше не меняется.
+    runtime.setContentSize(runtime.getContentSize());
+    jest.advanceTimersByTime(16 * 4);
+
+    // Без него доводка ждала бы до страховки и открыла список в начале.
+    expect(adapter.scrollToOffset).toHaveBeenCalled();
   });
 });

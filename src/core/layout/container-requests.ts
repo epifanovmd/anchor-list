@@ -9,6 +9,11 @@ export interface IContainerRequestParams {
   pinned: number[];
   /** Ожидающие измерения: без отрисовки их нечем измерить. */
   pending: number[];
+  /**
+   * Строки, куда вот-вот прыгнет мгновенный переход: монтируются заранее, пока
+   * скролл ещё на старом месте и видимые строки нужны тоже.
+   */
+  landing?: number[];
   getKey: (index: number) => string | undefined;
   getType: (index: number) => string;
   getStickyEdge: (index: number) => AnchorListStickyEdge | null;
@@ -35,6 +40,7 @@ export const collectContainerRequests = ({
   endBuffered,
   pinned,
   pending,
+  landing,
   getKey,
   getType,
   getStickyEdge,
@@ -65,6 +71,7 @@ export const collectContainerRequests = ({
 
   for (const index of pinned) addRequest(index);
   for (const index of pending) addRequest(index);
+  if (landing) for (const index of landing) addRequest(index);
 
   return requests;
 };

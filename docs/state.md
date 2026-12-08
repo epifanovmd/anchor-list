@@ -103,6 +103,7 @@ const progressStyle = useAnimatedStyle(() => ({
 | Поле | Тип | Что это |
 | --- | --- | --- |
 | `readyToRender` | `boolean` | Список отрисовал стартовый кадр и применил начальный скролл |
+| `holdPosition` | `boolean` | Строка, к которой только что перешли `scrollToIndex`/`scrollToKey`, держится на месте; см. [Императивный API](imperative-api.md#как-список-доезжает-до-дальней-строки) |
 
 ### Кромки
 

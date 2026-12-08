@@ -145,6 +145,38 @@ const SCROLL_IDLE_MS = 120;
  * - {@link flushLayout} — тот же проход, поэтому отложенный проход того же
  *   кадра после него не выполняется.
  */
+/** Мгновенный переход, ждущий отрисовки своих строк. */
+interface ILanding {
+  /** Куда переезжать; `undefined` — цели больше нет в данных. */
+  resolve: () => number | undefined;
+  /** Строки, которые будут видны после переезда: монтируются заранее. */
+  indices: number[];
+  /** Держать цель на месте, пока над ней доезжают замеры. */
+  hold?: boolean;
+  /** Что делать, когда переезд дошёл до экрана: доехать анимацией. */
+  then?: () => void;
+  frames: number;
+  frame?: number;
+  /** На каком кадре ушёл переезд, если ждётся продолжение. */
+  landed?: number;
+}
+
+/** Дальше стольких экранов анимированный переход начинается прыжком. */
+const ANIMATED_FAR_SCREENS = 3;
+/** Сколько экранов пути к далёкой цели проходится анимацией. */
+const ANIMATED_TAIL_SCREENS = 1.5;
+/** Меньше стольких кадров строки цели ещё не дошли до экрана. */
+const LANDING_MIN_FRAMES = 2;
+const NO_INDICES: number[] = [];
+/** Дольше стольких кадров переход не ждёт замеров своих строк. */
+const LANDING_MAX_FRAMES = 6;
+/** Сколько после перехода строка цели держится на месте при замерах выше, мс. */
+const LANDED_HOLD_MS = 600;
+/** На сколько каждый замер над целью продлевает удержание, мс. */
+const LANDED_EXTEND_MS = 400;
+/** Дольше этого после переезда удержание не держится, мс. */
+const LANDED_HOLD_LIMIT_MS = 2000;
+
 export class ListRuntime<TItem> {
   readonly store: ListStore;
   readonly metrics: ListMetrics;
@@ -263,12 +295,25 @@ export class ListRuntime<TItem> {
   /** Меняется только когда данные или геометрия требуют полной публикации. */
   private layoutRevision = 0;
   private requestRevision = 0;
+  /**
+   * Мгновенный переход, ждущий отрисовки своих строк; см. {@link scrollToIndex}.
+   */
+  /**
+   * До какого момента строка, к которой перешли, держится на месте при замерах
+   * строк выше неё; см. {@link shouldCompensateSize}.
+   */
+  private landedUntil = 0;
+  /** Дальше этого момента окно удержания не продлевается. */
+  private landedLimit = 0;
+  private landedTimer: ReturnType<typeof setTimeout> | undefined;
+  private landing: ILanding | undefined;
   private requestCache:
     | {
         start: number;
         end: number;
         pinned: number[];
         pending: number[];
+        landing: number[];
         revision: number;
         requests: IContainerRequest[];
       }
@@ -730,6 +775,10 @@ export class ListRuntime<TItem> {
     const ownMove = this.programmatic.isActive();
 
     this.programmatic.onScrollEvent();
+    // Переход доехал: его строки теперь в обычном диапазоне.
+    if (this.landing && this.landing.frame === undefined) {
+      this.landing = undefined;
+    }
 
     if (this.scroll === scroll) return;
 
@@ -852,6 +901,8 @@ export class ListRuntime<TItem> {
     // Список взяли в руки: доводка к концу обязана уступить жесту.
     this.maintainAtEnd.cancel();
     this.programmatic.cancel();
+    this.cancelLanding();
+    this.releaseLanded();
     // Цели переезда пользователь уже не увидит — подсвечивать её незачем.
     this.highlight.cancel();
   }
@@ -926,7 +977,23 @@ export class ListRuntime<TItem> {
 
   /** Скролл к концу контента — вместе с подвалом и распорками. */
   scrollToEnd(animated = false): void {
-    this.programmatic.toEnd(animated);
+    this.cancelLanding();
+    this.releaseLanded();
+
+    const maxScroll = this.store.peek("maxScroll") ?? 0;
+    const near = animated ? this.getNearOffset(maxScroll) : undefined;
+
+    if (near === undefined) {
+      this.programmatic.toEnd(animated);
+
+      return;
+    }
+
+    this.startLanding({
+      resolve: () => near,
+      indices: this.getLandingIndices(near),
+      then: () => this.programmatic.toEnd(true),
+    });
   }
 
   /**
@@ -969,21 +1036,275 @@ export class ListRuntime<TItem> {
 
     if (index < 0 || index >= this.items.getCount()) return;
 
-    this.scrollToOffset(
-      getItemScrollOffset({
-        position: this.metrics.getPosition(index),
-        size: this.metrics.getSize(index),
-        scrollLength: this.scrollLength,
-        viewPosition,
-        viewOffset,
-        origin: this.getContentOrigin(),
-      }),
-      animated,
-    );
-
     const key = this.items.getKey(index);
+    const offset = this.getIndexScrollOffset(index, viewPosition, viewOffset);
+    // Смещение цели — по свежим замерам на момент переезда, а не вызова.
+    const resolveTarget = () => {
+      const current = key === undefined ? index : this.getIndexByKey(key);
+
+      return current === undefined
+        ? undefined
+        : this.getIndexScrollOffset(current, viewPosition, viewOffset);
+    };
+
+    if (key !== undefined && animated) {
+      const near = this.getNearOffset(offset);
+
+      if (near !== undefined) {
+        this.cancelLanding();
+        this.releaseLanded();
+        this.startLanding({
+          resolve: () => {
+            const target = resolveTarget();
+
+            return target === undefined
+              ? undefined
+              : (this.getNearOffset(target) ?? target);
+          },
+          indices: this.getLandingIndices(near),
+          then: () => {
+            const target = resolveTarget();
+
+            if (target !== undefined) this.programmatic.toOffset(target, true);
+          },
+        });
+      } else {
+        this.scrollToOffset(offset, true);
+      }
+    } else {
+      const indices = animated ? [] : this.getLandingIndices(offset);
+
+      if (key !== undefined && indices.some(i => !this.isBuffered(i))) {
+        this.releaseLanded();
+        this.startLanding({ resolve: resolveTarget, indices, hold: true });
+      } else {
+        this.scrollToOffset(offset, animated);
+      }
+    }
 
     if (key !== undefined) this.highlight.request(key, params.highlight);
+  }
+
+  /**
+   * Откуда начинать анимацию к далёкой цели; `undefined` — цель близко.
+   *
+   * Зачем: анимация через сотни экранов обгоняет любую отрисовку, и весь путь
+   * пользователь видит фон списка. Видимой оставляется только последняя часть
+   * пути — {@link ANIMATED_TAIL_SCREENS} экрана, — на ней строки успевают
+   * рисоваться; остальное проходится мгновенным переездом с предзагрузкой.
+   */
+  private getNearOffset(target: number): number | undefined {
+    const current = this.scroll + this.getContentOrigin();
+    const distance = target - current;
+    const tail = this.scrollLength * ANIMATED_TAIL_SCREENS;
+
+    if (
+      this.scrollLength <= 0 ||
+      Math.abs(distance) <= this.scrollLength * ANIMATED_FAR_SCREENS
+    ) {
+      return undefined;
+    }
+
+    return Math.max(0, target - Math.sign(distance) * tail);
+  }
+
+  /** Смещение скролла, ставящее элемент в заданное место вьюпорта. */
+  private getIndexScrollOffset(
+    index: number,
+    viewPosition?: number,
+    viewOffset?: number,
+  ): number {
+    return getItemScrollOffset({
+      position: this.metrics.getPosition(index),
+      size: this.metrics.getSize(index),
+      scrollLength: this.scrollLength,
+      viewPosition,
+      viewOffset,
+      origin: this.getContentOrigin(),
+    });
+  }
+
+  /** Элемент уже в смонтированном диапазоне. */
+  private isBuffered(index: number): boolean {
+    return index >= this.range.startBuffered && index <= this.range.endBuffered;
+  }
+
+  /** Строки, которые будут видны на смещении после перехода. */
+  private getLandingIndices(offset: number): number[] {
+    const range = computeVisibleRange({
+      metrics: this.metrics,
+      scroll: offset - this.getContentOrigin(),
+      scrollLength: this.scrollLength,
+      drawDistance: 0,
+      velocity: 0,
+      visibleFirst: true,
+    });
+    const indices: number[] = [];
+
+    for (let i = range.startBuffered; i <= range.endBuffered; i++) {
+      indices.push(i);
+    }
+
+    return indices;
+  }
+
+  /**
+   * Мгновенный переход в два шага: сначала строки цели, потом скролл.
+   *
+   * Зачем: нативный скролл применяется сразу, а строки на новом месте приходят
+   * только после события скролла, прохода в JS, коммита и монтирования — на
+   * устройстве это три кадра фоном списка вместо экрана. Здесь строки цели
+   * монтируются заранее рядом с видимыми, и скролл уходит, когда они нарисованы
+   * и измерены. Смещение пересчитывается по свежим замерам: цель встаёт на
+   * место сразу, без доводки на глазах.
+   *
+   * Ждать бесконечно нельзя: строка может не измериться вовсе. Потолок —
+   * {@link LANDING_MAX_FRAMES}; ниже {@link LANDING_MIN_FRAMES} кадров
+   * коммит строк ещё не дошёл до экрана, даже если размеры известны заранее.
+   */
+  private startLanding(target: {
+    resolve: () => number | undefined;
+    indices: number[];
+    hold?: boolean;
+    then?: () => void;
+  }): void {
+    this.cancelLanding();
+    this.programmatic.cancel();
+    this.landing = { ...target, frames: 0 };
+    this.calculateItemsInView();
+    this.scheduleLandingFrame();
+  }
+
+  private scheduleLandingFrame(): void {
+    const landing = this.landing;
+
+    if (!landing) return;
+
+    landing.frame = requestAnimationFrame(() => {
+      if (this.landing !== landing) return;
+
+      landing.frame = undefined;
+      landing.frames++;
+
+      if (landing.landed) {
+        // Продолжение — после того, как мгновенный переезд дошёл до экрана.
+        if (landing.frames < landing.landed + LANDING_MIN_FRAMES) {
+          this.scheduleLandingFrame();
+
+          return;
+        }
+        this.landing = undefined;
+        landing.then?.();
+
+        return;
+      }
+
+      const unmeasured = landing.indices.some(i => {
+        const key = this.items.getKey(i);
+
+        return (
+          key !== undefined && this.metrics.getSizeByKey(key) === undefined
+        );
+      });
+
+      if (
+        landing.frames < LANDING_MIN_FRAMES ||
+        (unmeasured && landing.frames < LANDING_MAX_FRAMES)
+      ) {
+        this.scheduleLandingFrame();
+
+        return;
+      }
+
+      const offset = landing.resolve();
+
+      if (offset === undefined) {
+        this.cancelLanding();
+
+        return;
+      }
+
+      // Строки цели остаются в запросах до события переезда: снять их раньше
+      // значит размонтировать то, на что скролл вот-вот приедет.
+      this.programmatic.toOffset(offset, false);
+
+      if (landing.hold) this.holdLanded();
+
+      if (landing.then) {
+        landing.landed = landing.frames;
+        this.scheduleLandingFrame();
+      }
+    });
+  }
+
+  /**
+   * Компенсировать ли замер строки выше видимых.
+   *
+   * По пропу — всегда. Без него — коротким окном после мгновенного перехода:
+   * строки над целью монтируются уже после переезда, и их оценки расходятся с
+   * замерами. Без компенсации строка, к которой перешли, уезжает на разницу у
+   * всех на глазах — на устройстве это сотни точек через пару кадров после
+   * прыжка. Переход — явная просьба показать эту строку, а не место в
+   * контенте. Жест закрывает окно: дальше движением командует пользователь.
+   */
+  private shouldCompensateSize(): boolean {
+    return (
+      this.props.maintainVisibleContentPositionSize ||
+      Date.now() < this.landedUntil
+    );
+  }
+
+  /**
+   * Открыть окно удержания строки, к которой перешли.
+   *
+   * Сигнал нужен компоненту: компенсацию выполняет нативный `ScrollView`, а
+   * без пропа удержания она у него выключена — ядро посчитало бы сдвиг, а на
+   * экране не сдвинулось бы ничего.
+   */
+  private holdLanded(): void {
+    this.releaseLanded();
+    this.landedLimit = Date.now() + LANDED_HOLD_LIMIT_MS;
+    this.store.set("holdPosition", true);
+    this.extendLanded(LANDED_HOLD_MS);
+  }
+
+  /**
+   * Продлить окно удержания, пока над целью доезжают замеры.
+   *
+   * Строки запаса монтируются не сразу: сначала проход держит только видимое,
+   * полный запас возвращается, когда скролл встал, — и их замеры приходят
+   * позже первого окна. Каждый замер продлевает окно, но не дальше
+   * {@link LANDED_HOLD_LIMIT_MS} от переезда.
+   */
+  private extendLanded(ms: number): void {
+    const until = Math.min(Date.now() + ms, this.landedLimit);
+
+    if (until <= this.landedUntil) return;
+
+    this.landedUntil = until;
+    if (this.landedTimer !== undefined) clearTimeout(this.landedTimer);
+    this.landedTimer = setTimeout(
+      () => this.releaseLanded(),
+      until - Date.now(),
+    );
+  }
+
+  /** Закрыть окно удержания: жест, новая команда или истёкшее время. */
+  private releaseLanded(): void {
+    if (this.landedTimer !== undefined) clearTimeout(this.landedTimer);
+    this.landedTimer = undefined;
+    this.landedUntil = 0;
+    this.landedLimit = 0;
+    if (this.store.peek("holdPosition")) this.store.set("holdPosition", false);
+  }
+
+  /** Забыть отложенный переход; строки цели уходят со следующим проходом. */
+  private cancelLanding(): void {
+    if (!this.landing) return;
+    if (this.landing.frame !== undefined) {
+      cancelAnimationFrame(this.landing.frame);
+    }
+    this.landing = undefined;
   }
 
   /**
@@ -1054,10 +1375,9 @@ export class ListRuntime<TItem> {
       isPastCompensationSpeed(this.velocity.get(), this.scrollLength);
 
     // Пока список скрыт, абсолютная начальная доводка сама учтёт новый размер.
-    if (
-      this.props.maintainVisibleContentPositionSize &&
-      !this.initialScroll.isActive()
-    ) {
+    if (Date.now() < this.landedUntil) this.extendLanded(LANDED_EXTEND_MS);
+
+    if (this.shouldCompensateSize() && !this.initialScroll.isActive()) {
       if (tooFast) {
         listPerf.count("mvcpSkippedFast");
       } else {
@@ -1078,8 +1398,7 @@ export class ListRuntime<TItem> {
           to: size,
           delta: before === undefined ? undefined : signed(size - before),
           velocity: this.velocity.get(),
-          compensated:
-            this.props.maintainVisibleContentPositionSize && !tooFast,
+          compensated: this.shouldCompensateSize() && !tooFast,
         });
       }
     }
@@ -1193,6 +1512,8 @@ export class ListRuntime<TItem> {
     this.readiness.dispose();
     this.initialScroll.dispose();
     this.programmatic.dispose();
+    this.cancelLanding();
+    this.releaseLanded();
     this.highlight.dispose();
   }
 
@@ -1331,7 +1652,7 @@ export class ListRuntime<TItem> {
     // По снятому якорю, а не по пропу: на броске замер якорь не снимает, и
     // проходить через компенсацию не за чем — это стоило бы двух привязок
     // вместо одной ради сдвига, которого не было.
-    if (this.props.maintainVisibleContentPositionSize && this.mvcp.isArmed()) {
+    if (this.shouldCompensateSize() && this.mvcp.isArmed()) {
       this.restoreVisiblePosition("размер");
     } else {
       this.catchUpLiveScroll();
@@ -1455,6 +1776,7 @@ export class ListRuntime<TItem> {
     }
 
     const pending = this.metrics.getPendingIndices();
+    const landing = this.landing?.indices ?? NO_INDICES;
     const cached = this.requestCache;
     const canReuseRequests =
       cached !== undefined &&
@@ -1462,7 +1784,8 @@ export class ListRuntime<TItem> {
       cached.end === this.range.endBuffered &&
       cached.revision === this.requestRevision &&
       this.haveSameIndices(cached.pinned, pinned) &&
-      this.haveSameIndices(cached.pending, pending);
+      this.haveSameIndices(cached.pending, pending) &&
+      this.haveSameIndices(cached.landing, landing);
     const requests = canReuseRequests
       ? cached.requests
       : collectContainerRequests({
@@ -1470,6 +1793,7 @@ export class ListRuntime<TItem> {
           endBuffered: this.range.endBuffered,
           pinned,
           pending,
+          landing,
           getKey: index => this.items.getKey(index),
           getType: index => this.items.getType(index),
           getStickyEdge: index => this.sticky.getEdgeOf(index),
@@ -1481,6 +1805,7 @@ export class ListRuntime<TItem> {
         end: this.range.endBuffered,
         pinned: [...pinned],
         pending: [...pending],
+        landing: [...landing],
         revision: this.requestRevision,
         requests,
       };

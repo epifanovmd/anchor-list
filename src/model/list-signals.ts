@@ -36,6 +36,12 @@ export interface IAnchorListSignals {
   scrollLength: number;
   /** Список отрисовал стартовый кадр и применил начальный скролл. */
   readyToRender: boolean;
+  /**
+   * Строка, к которой только что перешли, держится на месте: нативное
+   * удержание позиции включено на это время и без пропа
+   * `maintainVisibleContentPosition`.
+   */
+  holdPosition: boolean;
 
   /** Скролл упёрся в начало контента. */
   isAtStart: boolean;
@@ -164,6 +170,7 @@ export const INITIAL_SIGNALS: Partial<AnchorListSignalMap> = {
   scrollSize: { width: 0, height: 0 },
   scrollLength: 0,
   readyToRender: false,
+  holdPosition: false,
   isAtStart: true,
   isAtEnd: false,
   isNearStart: true,
