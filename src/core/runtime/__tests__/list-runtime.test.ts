@@ -1618,7 +1618,20 @@ describe("ListRuntime — стартовая позиция и снимок по
     runtime.setScroll(1050);
 
     // Строка k10 начинается на 1000 и уходит за кромку на 50 точек.
-    expect(runtime.getScrollAnchor()).toEqual({ key: "k10", offset: -50 });
+    expect(runtime.getScrollAnchor()).toEqual({
+      key: "k10",
+      offset: -50,
+      atEnd: false,
+    });
+  });
+
+  it("отмечает в снимке, что список стоял у конца", () => {
+    const { runtime } = createRuntime();
+
+    runtime.setContentSize(4000);
+    runtime.setScroll(3500);
+
+    expect(runtime.getScrollAnchor()).toMatchObject({ atEnd: true });
   });
 
   it("снимает смещение в координатах контента, вместе с шапкой", () => {
@@ -1628,7 +1641,11 @@ describe("ListRuntime — стартовая позиция и снимок по
     runtime.setScroll(1050);
 
     // Под шапкой в 100 точек на 1050 лежит k9 (позиция 1000 в контенте).
-    expect(runtime.getScrollAnchor()).toEqual({ key: "k9", offset: -50 });
+    expect(runtime.getScrollAnchor()).toEqual({
+      key: "k9",
+      offset: -50,
+      atEnd: false,
+    });
   });
 
   it("не снимает якоря с пустого списка", () => {

@@ -359,16 +359,26 @@ type AnchorListInitialScroll =
       viewPosition?: number;
       viewOffset?: number;
       highlight?: boolean | { duration?: number; fade?: number };
+    }
+  | {
+      type: "anchor";
+      anchor: { key: string; offset: number; atEnd: boolean };
+      highlight?: boolean | { duration?: number; fade?: number };
     };
 ```
 
 До применения стартовой позиции список не показан. `highlight` подсвечивает
 строку после показа — как у [`scrollToKey`](imperative-api.md#подсветка).
 
-`key` — то же, что `index`, но строка адресуется ключом. Так восстанавливается
-снимок [`getScrollAnchor`](imperative-api.md#getscrollanchor): ключ переживает
+`key` — то же, что `index`, но строка адресуется ключом: ключ переживает
 подгрузку истории и перезагрузку данных, индекс — нет. Если ключа в данных нет,
 список открывается как без стартовой позиции; пока данные пусты — ждёт их.
+
+`anchor` — снимок [`getScrollAnchor`](imperative-api.md#getscrollanchor) как
+есть: та же строка тем же куском, как `key` со смещением снимка, а снимок,
+снятый у конца, — как `end`. Объект снимка держите стабильным между рендерами
+(из хранилища — в `useState` или `useMemo`): новый объект — новая стартовая
+позиция.
 
 Пока стартовый скролл активен, пороги кромок не проверяются.
 

@@ -1,4 +1,4 @@
-import type { AnchorListInitialScroll } from "../../../types";
+import type { AnchorListResolvedInitialScroll } from "../initial-offset";
 import type { IInitialTargetDescription } from "../initial-offset";
 import { InitialScroll } from "../initial-scroll";
 
@@ -24,7 +24,7 @@ const flushFrames = (count: number) => {
 };
 
 const createScroll = (
-  target: AnchorListInitialScroll | undefined,
+  target: AnchorListResolvedInitialScroll | undefined,
   overrides: {
     resolveOffset?: () => number | undefined;
     isTargetSettled?: () => boolean;

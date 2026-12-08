@@ -158,11 +158,11 @@ export const RestorableList = ({ data }: { data: ChatRow[] }) => {
   // Чтение синхронное и ровно одно: позиция нужна к первому кадру.
   const [saved] = useState(() => storage.read(SCREEN_ID));
 
-  // Ключ, а не индекс: между сохранением и открытием данные могли пополниться
-  // сверху. Если строки уже нет, список сам откроется как обычно.
+  // Снимок как есть: строка по ключу, а не по индексу — между сохранением и
+  // открытием данные могли пополниться сверху; снятый у конца — конец. Если
+  // строки уже нет, список сам откроется как обычно.
   const initialScroll = useMemo<AnchorListInitialScroll | undefined>(
-    () =>
-      saved && { type: "key", key: saved.key, viewOffset: saved.offset },
+    () => saved && { type: "anchor", anchor: saved },
     [saved],
   );
 

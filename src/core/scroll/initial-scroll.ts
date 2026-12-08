@@ -4,7 +4,7 @@ import {
   logInitialReveal,
   logInitialWait,
 } from "../../debug";
-import type { AnchorListInitialScroll } from "../../types";
+import type { AnchorListResolvedInitialScroll } from "./initial-offset";
 import type { IInitialTargetDescription } from "./initial-offset";
 
 /**
@@ -18,7 +18,7 @@ const ARRIVAL_EPSILON = 0.5;
 
 /** Зависимости начального скролла. */
 export interface IInitialScrollOptions {
-  getTarget: () => AnchorListInitialScroll | undefined;
+  getTarget: () => AnchorListResolvedInitialScroll | undefined;
   /** Смещение, к которому нужно прийти; undefined — цель ещё не вычислима. */
   resolveOffset: () => number | undefined;
   /** @returns false, если нативный адаптер ещё не подключён. */

@@ -7,6 +7,7 @@ import type {
   IAnchorListStickyConfig,
   IAnchorListViewabilityPair,
 } from "../../types";
+import type { AnchorListResolvedInitialScroll } from "../scroll";
 
 /** Запас отрисовки за пределами вьюпорта по умолчанию, px. */
 const DEFAULT_DRAW_DISTANCE = 400;
@@ -62,7 +63,8 @@ export interface IAnchorListRuntimeProps<TItem> {
   /** Разрешён ли элемент как якорь восстановления. */
   shouldRestorePosition?: (index: number) => boolean;
   /** Стартовая позиция скролла. */
-  initialScroll?: AnchorListInitialScroll;
+  /** Стартовая позиция; снимок `anchor` уже переведён в `key` или `end`. */
+  initialScroll?: AnchorListResolvedInitialScroll;
   /** Распорка у конца, поднимающая якорный элемент к верхней кромке. */
   anchoredEndSpace?: IAnchorListAnchoredEndSpace;
   /** Наборы прилипающих элементов по кромкам. */
@@ -107,6 +109,34 @@ const resolveSnap = <TItem>(
   if (to === undefined) return undefined;
 
   return { to, align: snap?.align ?? "start", offset: snap?.offset ?? 0 };
+};
+
+/** Переведённые снимки: одна ссылка на один исходный объект. */
+const resolvedAnchors = new WeakMap<object, AnchorListResolvedInitialScroll>();
+
+/**
+ * Снимок позиции — в цель, которую доводит ядро.
+ *
+ * Перевод кэшируется по исходному объекту: ядро замечает смену стартовой
+ * позиции по ссылке, и новый объект на каждом рендере перезапускал бы доводку.
+ */
+const resolveInitialScroll = (
+  target: AnchorListInitialScroll | undefined,
+): AnchorListResolvedInitialScroll | undefined => {
+  if (target?.type !== "anchor") return target;
+
+  const cached = resolvedAnchors.get(target);
+
+  if (cached) return cached;
+
+  const { anchor, highlight } = target;
+  const resolved: AnchorListResolvedInitialScroll = anchor.atEnd
+    ? { type: "end" }
+    : { type: "key", key: anchor.key, viewOffset: anchor.offset, highlight };
+
+  resolvedAnchors.set(target, resolved);
+
+  return resolved;
 };
 
 export const createRuntimeProps = <TItem>(
@@ -173,7 +203,7 @@ export const createRuntimeProps = <TItem>(
             : (shouldRestorePosition(item, index) ?? true);
         }
       : undefined,
-    initialScroll,
+    initialScroll: resolveInitialScroll(initialScroll),
     anchoredEndSpace,
     // Дженерик элемента ядру не нужен: наборы прилипания разбираются по
     // индексам, а рендер копии уходит наружу как есть.

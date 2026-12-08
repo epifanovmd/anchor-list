@@ -14,7 +14,8 @@ type AnchorListInitialScroll =
   | { type: "end" }
   | { type: "offset"; offset: number }
   | { type: "index"; index: number; viewPosition?: number; viewOffset?: number }
-  | { type: "key"; key: string; viewPosition?: number; viewOffset?: number };
+  | { type: "key"; key: string; viewPosition?: number; viewOffset?: number }
+  | { type: "anchor"; anchor: IAnchorListScrollAnchor };
 ```
 
 | Вариант | Куда открывается |
@@ -23,6 +24,7 @@ type AnchorListInitialScroll =
 | `{ type: "offset", offset }` | Прямое смещение в координатах контента |
 | `{ type: "index", index, viewPosition, viewOffset }` | К элементу; `viewPosition` — куда прижать (0 к началу, 1 к концу, 0.5 по центру), `viewOffset` — поправка в px |
 | `{ type: "key", key, viewPosition, viewOffset }` | К элементу по ключу — то же, что `index`, но адрес переживает подгрузку и перезагрузку данных |
+| `{ type: "anchor", anchor }` | Снимок [`getScrollAnchor`](imperative-api.md#getscrollanchor) как есть: та же строка тем же куском, снятый у конца — конец |
 
 У `index` и `key` есть `highlight` — подсветить строку, когда список показан:
 так открывают переписку на первом непрочитанном. Устроено как у
@@ -54,19 +56,21 @@ type AnchorListInitialScroll =
 
 ### Восстановление позиции
 
-Снимок снимает `ref.getScrollAnchor()` — ключ строки у начальной кромки и её
-смещение от кромки, — а восстанавливает `initialScroll` типа `key`:
+Снимок снимает `ref.getScrollAnchor()` — ключ строки у начальной кромки, её
+смещение от кромки и признак `atEnd`, — а восстанавливает `initialScroll` типа
+`anchor`, без перекладывания полей:
 
 ```tsx
 // при уходе с экрана
 storage.write(id, listRef.current?.getScrollAnchor());
 
-// при открытии
-const saved = storage.read(id);
-<AnchorList
-  initialScroll={saved && { type: "key", key: saved.key, viewOffset: saved.offset }}
-/>;
+// при открытии — один раз, чтобы объект был стабильным
+const [saved] = useState(() => storage.read(id));
+<AnchorList initialScroll={saved && { type: "anchor", anchor: saved }} />;
 ```
+
+Снимок, снятый у конца (`atEnd`), открывает список у конца, а не на строке: в
+переписке к следующему открытию там уже новые сообщения.
 
 Хранилище должно быть синхронным: MMKV, а не AsyncStorage, потому что позиция
 нужна к первому кадру. Смещение храните как есть, без округления, иначе

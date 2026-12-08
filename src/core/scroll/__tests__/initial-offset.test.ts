@@ -1,5 +1,5 @@
 import { ListMetrics } from "../../../model";
-import type { AnchorListInitialScroll } from "../../../types";
+import type { AnchorListResolvedInitialScroll } from "../initial-offset";
 import { InitialOffsetResolver } from "../initial-offset";
 
 const ITEM_SIZE = 100;
@@ -9,7 +9,7 @@ const createResolver = (count = 20) => {
   const metrics = new ListMetrics({ estimatedItemSize: ITEM_SIZE });
   const keys = Array.from({ length: count }, (_, index) => `k${index}`);
   const state = {
-    target: undefined as AnchorListInitialScroll | undefined,
+    target: undefined as AnchorListResolvedInitialScroll | undefined,
     scrollLength: SCROLL_LENGTH,
     /** Шапка, подвал и распорки — в сумму элементов они не входят. */
     padding: 0,

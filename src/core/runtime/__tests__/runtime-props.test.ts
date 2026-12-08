@@ -160,3 +160,47 @@ describe("createRuntimeProps — проброс", () => {
     expect(props.data).toBe(rows);
   });
 });
+
+describe("createRuntimeProps — стартовая позиция из снимка", () => {
+  it("переводит снимок строки в стартовую позицию по ключу", () => {
+    const anchor = { key: "b", offset: -12, atEnd: false };
+    const props = createRuntimeProps(
+      baseProps({ initialScroll: { type: "anchor", anchor, highlight: true } }),
+    );
+
+    expect(props.initialScroll).toEqual({
+      type: "key",
+      key: "b",
+      viewOffset: -12,
+      highlight: true,
+    });
+  });
+
+  it("снимок у конца открывает список у конца", () => {
+    // Низ переписки — не строка: к следующему открытию там уже новые
+    // сообщения, и сохранённая строка перестала быть последней.
+    const props = createRuntimeProps(
+      baseProps({
+        initialScroll: {
+          type: "anchor",
+          anchor: { key: "c", offset: 0, atEnd: true },
+        },
+      }),
+    );
+
+    expect(props.initialScroll).toEqual({ type: "end" });
+  });
+
+  it("держит одну ссылку на один и тот же снимок между рендерами", () => {
+    // Ядро замечает смену стартовой позиции по ссылке: новый объект на каждом
+    // рендере перезапускал бы доводку.
+    const initialScroll = {
+      type: "anchor" as const,
+      anchor: { key: "b", offset: 0, atEnd: false },
+    };
+
+    expect(createRuntimeProps(baseProps({ initialScroll })).initialScroll).toBe(
+      createRuntimeProps(baseProps({ initialScroll })).initialScroll,
+    );
+  });
+});

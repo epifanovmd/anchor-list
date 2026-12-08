@@ -18,6 +18,15 @@ const toWholePoints = (offset: number, maxScroll: number): number =>
   Math.max(0, Math.min(Math.round(offset), Math.floor(maxScroll)));
 
 import type { AnchorListInitialScroll } from "../../types";
+
+/**
+ * Стартовая позиция в том виде, в каком её доводит ядро: снимок `anchor`
+ * переводится в `key` или `end` ещё при разборе пропов.
+ */
+export type AnchorListResolvedInitialScroll = Exclude<
+  AnchorListInitialScroll,
+  { type: "anchor" }
+>;
 import { getItemScrollOffset } from "./item-offset";
 
 /**
@@ -45,7 +54,7 @@ export interface IInitialTargetDescription {
 /** Зависимости расчёта стартовой позиции. */
 export interface IInitialOffsetOptions {
   metrics: ListMetrics;
-  getTarget: () => AnchorListInitialScroll | undefined;
+  getTarget: () => AnchorListResolvedInitialScroll | undefined;
   getScrollLength: () => number;
   /** Полная высота контента, включая шапку, подвал и распорки. */
   getContentSize: () => number;

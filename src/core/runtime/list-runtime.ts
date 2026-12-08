@@ -967,11 +967,17 @@ export class ListRuntime<TItem> {
 
     if (key === undefined) return undefined;
 
-    return { key, offset: this.metrics.getPosition(index) - this.scroll };
+    return {
+      key,
+      offset: this.metrics.getPosition(index) - this.scroll,
+      atEnd: this.store.peek("isWithinMaintainScrollAtEndThreshold") ?? false,
+    };
   }
 
   /** Скролл к смещению в координатах контента. */
   scrollToOffset(offset: number, animated = false): void {
+    this.cancelLanding();
+    this.releaseLanded();
     this.programmatic.toOffset(offset, animated);
   }
 
