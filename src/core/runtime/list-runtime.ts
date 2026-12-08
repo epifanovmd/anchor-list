@@ -1338,6 +1338,10 @@ export class ListRuntime<TItem> {
       this.calculateItemsInView();
     }
 
+    // Замер контента, пришедший посреди этого пересчёта, — теперь, когда сумма
+    // элементов и кадр снова сходятся: другого может и не прийти.
+    if (this.contentSize.applyDeferred()) this.publishGeometry();
+
     this.endSpace.update();
     this.checkThresholds();
     this.initialScroll.apply();

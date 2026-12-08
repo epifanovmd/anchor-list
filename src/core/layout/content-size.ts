@@ -1,5 +1,8 @@
 import type { ListMetrics } from "../../model";
 
+/** Насколько замер может быть ниже суммы элементов из-за округления, pt. */
+const ROUNDING_TOLERANCE = 1;
+
 /** Зависимости учёта высоты контента. */
 export interface IContentSizeOptions {
   metrics: ListMetrics;
@@ -25,6 +28,8 @@ export class ContentSize {
   /** Насколько контент выше суммы элементов: шапка, подвал, распорки. */
   private padding = 0;
   private measured = false;
+  /** Замер, пришедший посреди отложенного пересчёта; см. {@link applyDeferred}. */
+  private deferred: number | undefined;
 
   constructor(options: IContentSizeOptions) {
     this.options = options;
@@ -33,20 +38,47 @@ export class ContentSize {
   /**
    * Замер от ScrollView.
    *
-   * Игнорируется, пока пересчёт раскладки отложен: замер сделан по старой сумме
-   * элементов, и разница ушла бы в отступ как его собственный рост.
-   * Отрицательный отступ отбрасывается по той же причине — контент не может
-   * быть ниже своих элементов, значит замер отстал от раскладки.
+   * Откладывается, пока пересчёт раскладки отложен: сумма элементов в этот
+   * момент уже новая, а нарисован ещё старый кадр, и разница ушла бы в отступ
+   * как его собственный рост. Отрицательный отступ отбрасывается по той же
+   * причине — контент не может быть ниже своих элементов, значит замер отстал
+   * от раскладки.
    */
   setMeasured(height: number): void {
-    if (this.options.isFlushPending()) return;
+    if (this.options.isFlushPending()) {
+      this.deferred = height;
+
+      return;
+    }
+
+    this.deferred = undefined;
 
     const padding = height - this.options.metrics.getTotalSize();
 
-    if (padding < 0) return;
+    // Чуть ниже суммы — не отставание, а округление: нативный слой рисует на
+    // целых пикселях, а сумма оценок дробная.
+    if (padding < -ROUNDING_TOLERANCE) return;
 
-    this.padding = padding;
+    this.padding = Math.max(0, padding);
     this.measured = true;
+  }
+
+  /**
+   * Применить замер, отложенный до конца пересчёта.
+   *
+   * Зачем: выбросить его нельзя. Нативный слой шлёт замер только на изменение
+   * высоты, и если она больше не меняется, другого не будет. Список так и не
+   * узнал бы, что контент измерен, и стартовая позиция ждала бы до страховки
+   * первого показа — открываясь в начале вместо сохранённого места.
+   *
+   * @returns true, если отложенный замер был.
+   */
+  applyDeferred(): boolean {
+    if (this.deferred === undefined) return false;
+
+    this.setMeasured(this.deferred);
+
+    return true;
   }
 
   /**

@@ -76,4 +76,41 @@ describe("ContentSize", () => {
 
     expect(contentSize.get()).toBe(1000);
   });
+
+  it("применяет замер, пришедший во время отложенного пересчёта, после него", () => {
+    const { contentSize, state } = createContentSize();
+
+    state.flushPending = true;
+    contentSize.setMeasured(1140);
+    // Нативный слой больше ничего не пришлёт: высота не меняется. Если замер
+    // потерять, список так и не узнает, что контент измерен.
+    expect(contentSize.hasMeasured()).toBe(false);
+
+    state.flushPending = false;
+    contentSize.applyDeferred();
+
+    expect(contentSize.hasMeasured()).toBe(true);
+    expect(contentSize.get()).toBe(1140);
+  });
+
+  it("принимает замер, округлённый нативным слоем чуть ниже суммы элементов", () => {
+    const { metrics, contentSize } = createContentSize();
+
+    metrics.setFixedSize("k0", 100.2);
+    // Сумма 1000.2, а нативный слой рисует на целых пикселях и отдаёт 1000.
+    // Отбросить его как «отставший» значит никогда не узнать, что контент
+    // измерен: другого замера не будет, высота больше не меняется.
+    contentSize.setMeasured(1000);
+
+    expect(contentSize.hasMeasured()).toBe(true);
+    expect(contentSize.get()).toBeCloseTo(1000.2, 6);
+  });
+
+  it("по-прежнему отбрасывает замер, заметно отставший от суммы", () => {
+    const { contentSize } = createContentSize();
+
+    contentSize.setMeasured(900);
+
+    expect(contentSize.hasMeasured()).toBe(false);
+  });
 });
