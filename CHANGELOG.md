@@ -1,5 +1,20 @@
 # Changelog
 
+# [3.2.0](https://github.com/epifanovmd/anchor-list/compare/v3.1.0...v3.2.0) (2026-12-08)
+
+
+### Bug Fixes
+
+* **data:** у большой пачки замера ждут строки, ближайшие к прежним ([28867c4](https://github.com/epifanovmd/anchor-list/commit/28867c4237650b3873c92ef6bd0c00dd3cc5fc7c))
+* **initial:** стартовая позиция не теряет замер контента — восстановление открывало список в начале ([89fff66](https://github.com/epifanovmd/anchor-list/commit/89fff6693ac84578a8ad36f0292db006f5692385))
+* **layout:** строки встают на физические пиксели — щель фоном списка между соседями ([61d2a15](https://github.com/epifanovmd/anchor-list/commit/61d2a155369a6179e16525e1130e7f3176c924fb))
+
+
+### Features
+
+* **scroll:** дальний переход без пустого экрана — сначала строки цели, потом скролл ([0aabde5](https://github.com/epifanovmd/anchor-list/commit/0aabde59659f9c14097ab3c597c26fb5852fb959))
+* **scroll:** снимок позиции помнит конец и передаётся в initialScroll как есть ([f488dbf](https://github.com/epifanovmd/anchor-list/commit/f488dbf8c9bd848f9d30423c2e9c1ca3d71bc9eb))
+
 # [3.1.0](https://github.com/epifanovmd/anchor-list/compare/v3.0.0...v3.1.0) (2026-10-04)
 
 
