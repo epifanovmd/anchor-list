@@ -106,15 +106,45 @@ describe("ItemSource", () => {
     expect(metrics.getSize(0)).toBe(0);
   });
 
-  it("пропускает пометку у пачки больше предела", () => {
+  it("у большой пачки ждут замера только строки, ближайшие к прежним", () => {
     const { metrics, source } = createSource();
 
     source.apply(rows(1), extractors);
     metrics.setMeasuredSize("k0", 50);
 
-    // Смонтировать разом страницу истории ради измерения дороже, чем полоса на
-    // один кадр: большая пачка идёт по среднему.
-    source.apply([...rows(33, "new"), ...rows(1)], extractors);
+    // Страница истории пришла, пока пользователь у верха: в кадр попадают
+    // строки, прилегающие к тому, на что он смотрит. Встань они по оценке —
+    // на кадр между ними видны полосы фоном списка. Дальние встают по среднему:
+    // мерить разом всю страницу дороже, чем она того стоит.
+    source.apply([...rows(40, "new"), ...rows(1)], extractors);
+
+    expect(metrics.getPendingIndices()).toHaveLength(32);
+    expect(metrics.isPending("new39")).toBe(true);
+    expect(metrics.isPending("new8")).toBe(true);
+    expect(metrics.isPending("new7")).toBe(false);
+  });
+
+  it("у большой пачки в конце ждут замера её первые строки", () => {
+    const { metrics, source } = createSource();
+
+    source.apply(rows(1), extractors);
+    metrics.setMeasuredSize("k0", 50);
+
+    source.apply([...rows(1), ...rows(40, "new")], extractors);
+
+    expect(metrics.isPending("new0")).toBe(true);
+    expect(metrics.isPending("new31")).toBe(true);
+    expect(metrics.isPending("new32")).toBe(false);
+  });
+
+  it("при полной замене большой пачкой не ждёт ничего", () => {
+    const { metrics, source } = createSource();
+
+    source.apply(rows(1), extractors);
+    metrics.setMeasuredSize("k0", 50);
+
+    // Прежних строк не осталось — прилегать не к чему, всё по оценке.
+    source.apply(rows(40, "new"), extractors);
 
     expect(metrics.getPendingIndices()).toEqual([]);
   });
