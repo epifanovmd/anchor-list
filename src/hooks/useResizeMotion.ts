@@ -1,7 +1,8 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import type { SharedValue } from "react-native-reanimated";
-import { Easing, useSharedValue, withTiming } from "react-native-reanimated";
+import { useSharedValue, withTiming } from "react-native-reanimated";
 
+import { easeResize } from "../core/layout/resize-easing";
 import { useListSignals } from "./useListSignals";
 
 /**
@@ -48,7 +49,7 @@ const useTrack = (offset: number, duration: number): IResizeTrack => {
     base.value = offset;
     motion.value = withTiming(-offset, {
       duration,
-      easing: Easing.out(Easing.cubic),
+      easing: easeResize,
     });
   }, [offset, duration, motion, base]);
 
