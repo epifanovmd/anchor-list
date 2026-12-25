@@ -8,13 +8,8 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { Txt, useTheme } from "../ui";
-import type { ILiveMessage, LiveMessageStatus } from "./live-chat-data";
-
-const STATUS: Record<LiveMessageStatus, string> = {
-  read: "✓✓",
-  sending: "◷",
-  sent: "✓",
-};
+import type { ILiveMessage } from "./live-chat-data";
+import { MessageStatus } from "./MessageStatus";
 
 interface ILiveBubbleProps {
   message: ILiveMessage;
@@ -31,14 +26,12 @@ export const LiveBubble: FC<ILiveBubbleProps> = memo(
     const { progress } = useAnchorListItemHighlight();
     const own = isDark ? "#2B5278" : "#DCF1FF";
     const base = message.own ? own : palette.bubble;
+    // Мягче акцента: подписи и цитата на подсвеченном пузыре обязаны читаться.
+    const lit = isDark ? "#35557F" : "#B5D3FF";
     const { seq, replyTo } = message;
 
     const highlight = useAnimatedStyle(() => ({
-      backgroundColor: interpolateColor(
-        progress.value,
-        [0, 1],
-        [base, palette.accent],
-      ),
+      backgroundColor: interpolateColor(progress.value, [0, 1], [base, lit]),
     }));
 
     const handlePress = useCallback(() => onPress(seq), [onPress, seq]);
@@ -86,14 +79,14 @@ export const LiveBubble: FC<ILiveBubbleProps> = memo(
               </View>
             ))}
             <Txt role={"caption"} muted style={ss.time}>
-              {[
-                message.edited ? "изм." : undefined,
-                message.time,
-                message.status && STATUS[message.status],
-              ]
-                .filter(Boolean)
-                .join(" ")}
+              {message.edited ? `изм. ${message.time}` : message.time}
             </Txt>
+            {message.status ? (
+              <MessageStatus
+                status={message.status}
+                color={palette.textMuted}
+              />
+            ) : null}
           </View>
         </Pressable>
       </Animated.View>

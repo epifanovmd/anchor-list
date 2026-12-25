@@ -3,5 +3,5 @@ export * from "./LiveAvatar";
 export * from "./LiveBubble";
 export * from "./LiveChatRow";
 export * from "./LiveComposer";
-export * from "./UnreadBadge";
+export * from "./MessageStatus";
 export * from "./useLiveChat";

@@ -10,7 +10,14 @@ import {
   useAnchorListValue,
 } from "@epifanovmd/anchor-list";
 import type { FC } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { StyleSheet, View } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
 
@@ -25,13 +32,14 @@ import {
   liveRowKey,
   liveRowType,
   messageKey,
-  UnreadBadge,
   useLiveChat,
 } from "../live-chat";
 import { JumpToEndButton } from "../rows";
 import { ActionChip, ChipRow, Screen, useKeyboardInset } from "../ui";
 
 const COMPOSER_HEIGHT = 48;
+/** Зазор между последним сообщением и панелью ввода. */
+const COMPOSER_GAP = 6;
 /** Пауза между живыми сообщениями, мс. */
 const LIVE_INTERVAL_MS = 1500;
 /** За сколько экранов до края просить следующую страницу. */
@@ -89,7 +97,10 @@ export const LiveChatDemo: FC<ILiveChatDemoProps> = ({ onBack, onReady }) => {
     true;
   const isAtEnd = useSharedValue(true);
   const composerHeight = useSharedValue(COMPOSER_HEIGHT);
-  const keyboard = useKeyboardInset({ barHeight: composerHeight });
+  const keyboard = useKeyboardInset({
+    barHeight: composerHeight,
+    extraPadding: COMPOSER_GAP,
+  });
 
   useEffect(() => {
     if (!isLive) return;
@@ -107,7 +118,9 @@ export const LiveChatDemo: FC<ILiveChatDemoProps> = ({ onBack, onReady }) => {
   /** Куда перейти, когда загрузится другой кусок переписки. */
   const jump = useRef<number | "end" | undefined>(undefined);
 
-  useEffect(() => {
+  // До отрисовки, а не после: список обязан узнать о переходе вместе с новым
+  // куском, иначе на кадр покажет его строки на прежнем смещении.
+  useLayoutEffect(() => {
     const target = jump.current;
 
     if (target === undefined) return;
@@ -268,9 +281,9 @@ export const LiveChatDemo: FC<ILiveChatDemoProps> = ({ onBack, onReady }) => {
         <JumpToEndButton
           bottomInset={keyboard.liveInset}
           isAtEnd={isAtEnd}
+          count={unreadCount}
           onPress={handleJumpToEnd}
         />
-        <UnreadBadge count={unreadCount} bottomInset={keyboard.liveInset} />
         <LiveComposer
           keyboard={keyboard}
           height={composerHeight}
