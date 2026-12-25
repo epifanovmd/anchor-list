@@ -3950,6 +3950,28 @@ describe("ListRuntime — плавное изменение размера", () 
     expect(stand.adapter.scrollToEnd).toHaveBeenCalledTimes(1);
   });
 
+  it("сдвиг, отданный у конца, не применяется дважды", async () => {
+    // Строка выше экрана ужалась на ходу, лента доехала до конца и встала. Контент
+    // при отдаче становится короче, и нативный слой зажимает смещение сам — со
+    // сдвигом сверху лента вставала, не доезжая до конца.
+    const stand = createStand();
+
+    stand.runtime.onGestureBegin();
+    stand.scrollBy(-200);
+    stand.scrollBy(-200);
+    stand.runtime.onGestureEnd();
+    stand.scrollBy(100);
+    await stand.resize("m27", ROW - 16);
+    stand.scrollBy(100);
+    expect(stand.store.peek("heldShift")).toBe(-16);
+    stand.toEnd();
+    stand.wait(40);
+
+    expect(stand.store.peek("heldShift")).toBe(0);
+    expect(stand.offset()).toBeCloseTo(stand.store.peek("maxScroll")!, 1);
+    expect(stand.topOf("m39") + ROW).toBeCloseTo(SCROLL_LENGTH, 1);
+  });
+
   it("палец у самого конца рост не перехватывает", async () => {
     const stand = createStand();
 

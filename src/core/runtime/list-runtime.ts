@@ -2166,10 +2166,18 @@ export class ListRuntime<TItem> {
       velocity: this.velocity.get(),
       moving: this.isMoving(),
     });
+    // Отданный сдвиг вверх укорачивает контент, и у конца нативный слой сам
+    // зажимает смещение по новой длине. Эту часть просить нельзя: он применит её
+    // второй раз, и лента встанет, не доехав до конца.
+    const max = (this.store.peek("maxScroll") ?? 0) + shift;
+    const live = this.adapter?.getOffset?.() ?? this.nativeOffset;
+    const clamped = Math.min(0, Math.max(shift, max - live));
+    const applied = shift - clamped;
+
     this.heldShift = 0;
     this.layoutRevision++;
     this.store.batch(() => {
-      this.mvcp.release(shift, this.scroll - shift);
+      if (applied !== 0) this.mvcp.release(applied, this.scroll - applied);
       this.calculateItemsInView();
     });
   }
