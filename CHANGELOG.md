@@ -1,5 +1,27 @@
 # Changelog
 
+# [3.3.0](https://github.com/epifanovmd/anchor-list/compare/v3.2.0...v3.3.0) (2026-12-25)
+
+
+### Bug Fixes
+
+* **layout:** строка за кадром меряется сразу настоящей высотой ([762c72e](https://github.com/epifanovmd/anchor-list/commit/762c72ea24fddce3903807e0d96c2b9ee9bc7d78))
+* **mvcp:** вставка в стоящей ленте сдвигает один раз и точно ([dce887f](https://github.com/epifanovmd/anchor-list/commit/dce887f8b99ca6b9818671d6c2ccdae0741b885c))
+* **mvcp:** вставка держится и без компенсации размеров ([78ffcf2](https://github.com/epifanovmd/anchor-list/commit/78ffcf2661030adc67dd9758fa21d9703eccdfe8))
+* живой чат — лента не дёргается под пальцем и доезжает до новых сообщений ([ba5d760](https://github.com/epifanovmd/anchor-list/commit/ba5d7605357041341dc5675fc8307db0b4430186))
+* поведение на Android как на iOS, переходы не промахиваются ([0f7a700](https://github.com/epifanovmd/anchor-list/commit/0f7a7002876aec176eb395414d2b9a46897f20a5))
+
+
+### Features
+
+* **example:** кнопка к концу и статусы одинаковы на обеих платформах ([fa5a8dc](https://github.com/epifanovmd/anchor-list/commit/fa5a8dc84c38a23623a16f8ae9a468d80412aab1))
+* **example:** стенд живого чата ([b1caf98](https://github.com/epifanovmd/anchor-list/commit/b1caf98fc9d51f420c344d738ff250fb9fe566ce))
+
+
+### Performance Improvements
+
+* правка данных на месте, запас по частям и честный замер пустот ([a4402c3](https://github.com/epifanovmd/anchor-list/commit/a4402c3418db47cdef5fb08693b7114cb868f53e))
+
 # [3.2.0](https://github.com/epifanovmd/anchor-list/compare/v3.1.0...v3.2.0) (2026-12-08)
 
 
