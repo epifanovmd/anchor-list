@@ -12,7 +12,10 @@ import type {
 } from "../../model";
 import { ContainerPool, POSITION_OUT_OF_VIEW } from "../../model";
 import { listPerf } from "../../perf";
-import { resolveContainerPlacement } from "./container-placement";
+import {
+  MEASURE_OFFSCREEN,
+  resolveContainerPlacement,
+} from "./container-placement";
 
 /** Зависимости привязки контейнеров. */
 export interface IContainerBinderOptions {
@@ -28,6 +31,12 @@ export interface IContainerBinderOptions {
    * Без него — 1, точка считается пикселем.
    */
   pixelRatio?: number;
+  /**
+   * Сдвиг слоя, принятый раскладкой вместо скролла; без него — ноль.
+   *
+   * Позиции в метриках его не знают — вычитается он на выходе в дерево.
+   */
+  getHeldShift?: () => number;
 }
 
 /** Запрошенные строки и границы подрезки на текущем проходе. */
@@ -239,6 +248,7 @@ export class ContainerBinder {
     });
 
     const previousPosition = store.peek(`containerPosition${id}`);
+    const position = this.toLayer(placement.position);
 
     store.set(`containerClipped${id}`, placement.clipped);
     store.set(`containerItemKey${id}`, request.key);
@@ -256,7 +266,7 @@ export class ContainerBinder {
     ) {
       store.set(`containerItemData${id}`, nextItem);
     }
-    store.set(`containerPosition${id}`, placement.position);
+    store.set(`containerPosition${id}`, position);
     store.set(`containerItemType${id}`, request.type);
     store.set(`containerItemSize${id}`, placement.size);
     store.set(`containerSticky${id}`, request.stickyEdge);
@@ -272,14 +282,14 @@ export class ContainerBinder {
         index: request.index,
         container: id,
         edge: request.stickyEdge,
-        position: placement.position,
+        position,
         size: placement.size,
         limit: stickyLimit,
         clipped: placement.clipped,
       });
     }
-    if (previousPosition !== placement.position) {
-      store.notifyPosition(request.key, placement.position);
+    if (previousPosition !== position) {
+      store.notifyPosition(request.key, position);
     }
   }
 
@@ -308,12 +318,21 @@ export class ContainerBinder {
       pixelRatio: this.options.pixelRatio ?? 1,
     });
 
-    if (store.peek(`containerPosition${id}`) !== placement.position) {
-      store.set(`containerPosition${id}`, placement.position);
-      store.notifyPosition(key, placement.position);
+    const retainedPosition = this.toLayer(placement.position);
+
+    if (store.peek(`containerPosition${id}`) !== retainedPosition) {
+      store.set(`containerPosition${id}`, retainedPosition);
+      store.notifyPosition(key, retainedPosition);
     }
     store.set(`containerItemSize${id}`, placement.size);
     store.set(`containerClipped${id}`, placement.clipped);
+  }
+
+  /** Позиция контейнера в дереве; ждущий замера стоит вне контента как есть. */
+  private toLayer(position: number): number {
+    return position === MEASURE_OFFSCREEN
+      ? position
+      : position - (this.options.getHeldShift?.() ?? 0);
   }
 
   private updateClipping(

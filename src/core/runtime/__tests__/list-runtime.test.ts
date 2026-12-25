@@ -65,6 +65,19 @@ const createRuntime = (
 
 const nextFrame = () => jest.advanceTimersByTime(16);
 
+/** Мгновенный переход выполнен: его строки смонтированы, скролл ушёл. */
+const land = () => {
+  for (let frame = 0; frame < 7; frame++) nextFrame();
+};
+
+/**
+ * Лента встала.
+ *
+ * Пока она едет, компенсацию принимает раскладка, и нативный сдвиг копится до
+ * остановки. Проверкам самого сдвига движение ни к чему.
+ */
+const rest = () => jest.advanceTimersByTime(400);
+
 /** Подрезано ли содержимое контейнера под ключом; undefined — ключ не разложен. */
 const clippedByKey = (store: ListStore, key: string): boolean | undefined => {
   const count = store.peek("numContainers") ?? 0;
@@ -250,6 +263,7 @@ describe("ListRuntime — координаты шапки", () => {
     runtime.setHeaderSize(60);
     runtime.setContentSize(4060);
     runtime.setScroll(1060);
+    rest();
 
     runtime.setProps(
       createProps([...rows(5, "h"), ...rows(40)], {
@@ -626,6 +640,7 @@ describe("ListRuntime — удержание позиции", () => {
     });
 
     runtime.setScroll(1000);
+    rest();
     runtime.setProps(
       createProps([...rows(5, "h"), ...rows(40)], {
         maintainVisibleContentPositionData: true,
@@ -678,6 +693,7 @@ describe("ListRuntime — удержание позиции", () => {
     runtime.setScroll(1000, 1000);
     runtime.setItemSize("k0", 200);
     nextFrame();
+    rest();
 
     expect(store.peek("scrollAdjust")).toBe(100);
   });
@@ -818,6 +834,7 @@ describe("ListRuntime — удержание позиции", () => {
     nextFrame();
 
     runtime.setScroll(1000);
+    rest();
     runtime.setItemSize("k2", 300);
     nextFrame();
 
@@ -835,6 +852,7 @@ describe("ListRuntime — удержание позиции", () => {
       runtime.setItemSize(`k${index}`, 100);
     nextFrame();
     runtime.setScroll(1000);
+    rest();
 
     const seenAdjust: number[] = [];
     const capture = () =>
@@ -909,6 +927,7 @@ describe("ListRuntime — удержание позиции", () => {
 
     runtime.setItemSize("k2", 300);
     nextFrame();
+    rest();
 
     expect(store.peek("scrollAdjust")).toBe(200);
   });
@@ -938,6 +957,7 @@ describe("ListRuntime — удержание позиции", () => {
       runtime.setScroll(10000 + frame * 400);
     }
     nextFrame();
+    rest();
 
     expect(store.peek("scrollAdjust")).toBe(200);
   });
@@ -948,6 +968,7 @@ describe("ListRuntime — удержание позиции", () => {
     });
 
     runtime.setScroll(1000);
+    rest();
     runtime.setProps(
       createProps([...rows(5, "h"), ...rows(40)], {
         maintainVisibleContentPositionData: true,
@@ -1211,6 +1232,7 @@ describe("ListRuntime — кромки и скролл", () => {
 
     runtime.scrollToOffset(300);
     runtime.scrollToEnd();
+    land();
     runtime.scrollToIndex({ index: 10 });
     jest.advanceTimersByTime(16 * 8);
 
@@ -1219,11 +1241,31 @@ describe("ListRuntime — кромки и скролл", () => {
     expect(adapter.scrollToOffset).toHaveBeenCalledWith(1000, false);
   });
 
+  it("мгновенный переход к концу сначала монтирует его строки", () => {
+    // Скролл применяется сразу, а строки приходят через коммит и монтирование:
+    // без предзагрузки пользователь видит два-четыре кадра пустого экрана.
+    const { store, runtime, adapter } = createRuntime(rows(400));
+
+    runtime.setContentSize(40000);
+    jest.advanceTimersByTime(400);
+    runtime.scrollToEnd();
+
+    expect(boundKeys(store)).toContain("k399");
+    expect(boundKeys(store)).toContain("k0");
+    expect(adapter.scrollToEnd).not.toHaveBeenCalled();
+
+    for (let frame = 0; frame < 6; frame++) nextFrame();
+
+    expect(adapter.scrollToEnd).toHaveBeenCalledTimes(1);
+    expect(adapter.scrollToEnd).toHaveBeenCalledWith(false);
+  });
+
   it("доводит scrollToEnd после уточнения высоты контента", () => {
     const { runtime, adapter } = createRuntime();
 
     runtime.setContentSize(4000);
     runtime.scrollToEnd();
+    land();
     // Первый переезд монтирует последние строки, но ещё опирается на их
     // оценочные высоты. Его событие не должно забывать цель «конец».
     runtime.setScroll(3500);
@@ -1239,6 +1281,7 @@ describe("ListRuntime — кромки и скролл", () => {
     const { runtime, adapter } = createRuntime();
 
     runtime.scrollToEnd();
+    land();
     runtime.setScroll(3500);
     runtime.setContentSize(4050);
     runtime.setContentSize(4100);
@@ -1257,6 +1300,7 @@ describe("ListRuntime — кромки и скролл", () => {
     const { runtime, adapter } = createRuntime();
 
     runtime.scrollToEnd();
+    land();
     runtime.onGestureBegin();
     runtime.setContentSize(4200);
 
@@ -1789,6 +1833,7 @@ describe("ListRuntime — зазор между строками", () => {
 
     runtime.setContentSize(4390);
     runtime.setScroll(1000);
+    rest();
     runtime.setProps(
       createProps([...rows(5, "h"), ...rows(40)], {
         gap: 10,
@@ -2535,6 +2580,39 @@ describe("ListRuntime — новые строки вдали от экрана",
     expect(runtime.getRange().start).toBe(before + 20);
   });
 
+  it("страница, пришедшая вплотную к запасу, не монтируется целиком", () => {
+    // Разом смонтированные ради замера три десятка строк — это два-три
+    // пропущенных кадра посреди броска. Они выше экрана: запас дойдёт до них сам.
+    const { store, apply, data } = openAt(300, {
+      keyExtractor: KEY,
+      drawDistance: 400,
+    });
+
+    apply([...rows(32, "new"), ...data]);
+
+    expect(
+      boundKeys(store).filter(key => key.startsWith("new")).length,
+    ).toBeLessThan(10);
+  });
+
+  it("разделитель дня, уехавший вверх, не монтирует всю страницу", () => {
+    // Верх куска — дата; с историей того же дня она встаёт выше неё. Правка
+    // задевает экран одной строкой, а не тридцатью.
+    const { store, apply, data } = openAt(0, {
+      keyExtractor: KEY,
+      drawDistance: 100,
+      sticky: [{ edge: "start", indices: [0] }],
+    });
+
+    apply([data[0]!, ...rows(32, "new"), ...data.slice(1)]);
+
+    const mounted = boundKeys(store).filter(key => key.startsWith("new"));
+
+    // Вплотную к видимым — по замеру: оценка на кадр разошлась бы с высотой.
+    expect(mounted).toContain("new31");
+    expect(mounted.length).toBeLessThan(10);
+  });
+
   it("без компенсации замеров строки сверху меряются сразу", () => {
     // Замерь их потом — контент уехал бы под пользователем: держать некому.
     const { store, apply, data } = openAt(50000, {
@@ -2601,6 +2679,28 @@ describe("ListRuntime — чат, растущий с двух сторон", ()
     });
     (adapter.getOffset as jest.Mock).mockImplementation(() => native.offset);
 
+    /**
+     * Где строка нарисована: позиция контейнера, а не ответ ядра.
+     *
+     * Ядро вправе считать раскладку в своих координатах — глаз видит только то,
+     * что ушло контейнерам и нативному слою.
+     */
+    const drawnTop = (key: string): number | undefined => {
+      const count = store.peek("numContainers") ?? 0;
+
+      for (let id = 0; id < count; id++) {
+        if (store.peek(`containerItemKey${id}`) !== key) continue;
+
+        const position = store.peek(`containerPosition${id}`)!;
+
+        if (position === POSITION_OUT_OF_VIEW) continue;
+
+        return (store.peek("contentOrigin") ?? 0) + position - native.offset;
+      }
+
+      return undefined;
+    };
+
     const measure = () => {
       for (const key of boundKeys(store)) {
         runtime.setItemSize(key, heightOf(key));
@@ -2639,7 +2739,7 @@ describe("ListRuntime — чат, растущий с двух сторон", ()
 
           return {
             key,
-            top: runtime.getPositionByKey(key)! - native.offset,
+            top: drawnTop(key)!,
           };
         });
       },
@@ -2653,7 +2753,8 @@ describe("ListRuntime — чат, растущий с двух сторон", ()
         ];
         runtime.setProps(createProps(data, overrides));
       },
-      topOf: (key: string) => runtime.getPositionByKey(key)! - native.offset,
+      topOf: (key: string) => drawnTop(key)!,
+      store,
     };
   };
 
@@ -2709,5 +2810,384 @@ describe("ListRuntime — чат, растущий с двух сторон", ()
         expect(Math.abs(chat.topOf(key) - top - moved)).toBeLessThanOrEqual(1);
       }
     }
+  });
+
+  it("пока лента едет, замеры сверху не трогают нативное смещение", () => {
+    // Сдвиг посреди жеста спорит с самим жестом: UIKit на своём такте ставит
+    // смещение по прежней модели, и лента на кадр прыгает туда и обратно.
+    const chat = createChat(20000);
+    const adjusted = chat.native.adjusted;
+
+    chat.runtime.onGestureBegin();
+
+    for (let step = 0; step < 60; step++) {
+      const before = chat.screen();
+
+      chat.scrollTo(chat.native.offset - 60);
+      chat.measure();
+      nextFrame();
+
+      expect(chat.native.adjusted).toBe(adjusted);
+      for (const { key, top } of before.slice(0, 3)) {
+        const now = chat.topOf(key);
+
+        if (now !== undefined) expect(Math.abs(now - top - 60)).toBeLessThan(1);
+      }
+    }
+
+    const before = chat.screen();
+
+    chat.runtime.onGestureEnd();
+    chat.settle();
+
+    // Остановились — накопленное ушло одним сдвигом, экран его не заметил.
+    expect(chat.native.adjusted).not.toBe(adjusted);
+    for (const { key, top } of before) {
+      expect(Math.abs(chat.topOf(key) - top)).toBeLessThanOrEqual(1);
+    }
+    expect(chat.runtime.getScroll()).toBeCloseTo(chat.native.offset);
+  });
+
+  it("событие скролла между замером и кадром не сдвигает строки на глазах", () => {
+    // Замер меняет раскладку сразу, а компенсация ждёт конца кадра. Проход по
+    // событию, вклинившийся между ними, публиковал новые позиции без неё — на
+    // кадр вся лента прыгала на разницу оценки и замера.
+    const chat = createChat(20000);
+
+    chat.runtime.onGestureBegin();
+    for (let step = 0; step < 60; step++) {
+      const before = chat.screen();
+
+      chat.measure();
+      chat.scrollTo(chat.native.offset - 60);
+
+      for (const { key, top } of before.slice(0, 3)) {
+        const now = chat.topOf(key);
+
+        if (now !== undefined) expect(Math.abs(now - top - 60)).toBeLessThan(1);
+      }
+      nextFrame();
+    }
+  });
+
+  /** Бросок к началу ровным ходом; время событий — по кадрам. */
+  const flingUp = (chat: ReturnType<typeof createChat>, frames: number) => {
+    for (let i = 0; i < frames; i++) {
+      chat.scrollTo(chat.native.offset - 40);
+      chat.measure();
+      nextFrame();
+    }
+  };
+
+  it("свой сдвиг у начала ленты не принимается за движение пальца", () => {
+    // Событие после подгрузки несёт и сдвиг: тысячи точек вниз за кадр. По
+    // такой «скорости» запас рисовался бы вниз, а лента едет вверх — в пустоту.
+    const chat = createChat(900);
+
+    chat.runtime.onGestureBegin();
+    flingUp(chat, 14);
+
+    const before = chat.runtime.getVelocity();
+
+    expect(before).toBeLessThan(-1);
+    chat.grow(40, 0);
+
+    // На каждом кадре, а не в конце: всплеск живёт одно событие, но запас
+    // успевает уехать не туда.
+    for (let frame = 0; frame < 4; frame++) {
+      flingUp(chat, 1);
+      expect(chat.runtime.getVelocity()).toBeLessThan(before / 2);
+      expect(chat.runtime.getVelocity()).toBeGreaterThan(before * 2);
+    }
+    expect(chat.native.adjusted).not.toBe(0);
+  });
+
+  it("событие, отправленное до сдвига, не уводит раскладку на его величину", () => {
+    const chat = createChat(900);
+
+    chat.runtime.onGestureBegin();
+    // До самого начала: копить сдвиг здесь уже нельзя, и он уходит сразу.
+    flingUp(chat, 17);
+
+    const unshifted = chat.native.offset;
+
+    chat.grow(40, 0);
+    // Нативный слой ещё ехал по-старому, когда список уже сдвинул раскладку.
+    chat.runtime.setScroll(unshifted - 40);
+
+    expect(
+      Math.abs(chat.runtime.getScroll() - chat.native.offset),
+    ).toBeLessThan(100);
+  });
+
+  it("страница истории под пальцем вдали от начала не двигает смещение", () => {
+    const chat = createChat(20000);
+    const { offset } = chat.native;
+
+    chat.runtime.onGestureBegin();
+    chat.scrollTo(offset - 30);
+
+    const before = chat.screen();
+
+    chat.grow(40, 40);
+
+    expect(chat.native.offset).toBe(offset - 30);
+    for (const { key, top } of before) {
+      expect(Math.abs(chat.topOf(key) - top)).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it("у самого верха лента доезжает до первой строки, а не до пустоты", () => {
+    const chat = createChat(6000);
+
+    chat.runtime.onGestureBegin();
+    for (let step = 0; step < 400 && chat.native.offset > 0; step++) {
+      chat.scrollTo(Math.max(0, chat.native.offset - 60));
+      chat.measure();
+      nextFrame();
+    }
+    chat.runtime.onGestureEnd();
+    chat.settle();
+
+    expect(chat.native.offset).toBe(0);
+    expect(chat.topOf("m1000")).toBeCloseTo(0);
+  });
+
+  it("после остановки накопленного не остаётся: высота слоя честная", () => {
+    const chat = createChat(20000);
+
+    chat.runtime.onGestureBegin();
+    for (let step = 0; step < 40; step++) {
+      chat.scrollTo(chat.native.offset - 60);
+      chat.measure();
+      nextFrame();
+    }
+    chat.runtime.onGestureEnd();
+    chat.settle();
+
+    const last = chat.runtime.getPositionByKey("m1399")!;
+
+    expect(chat.store.peek("totalSize")).toBeCloseTo(
+      last + chat.runtime.getSizeAtIndex(399)!,
+    );
+  });
+});
+
+describe("ListRuntime — живые сообщения у конца", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    globalThis.requestAnimationFrame = (callback: FrameRequestCallback) =>
+      setTimeout(() => callback(0), 16) as unknown as number;
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  const ROW = 84;
+  const ANIMATION_FRAMES = 18;
+
+  /**
+   * Чат, открытый у конца, с нативным слоем поверх ядра.
+   *
+   * Нативный слой узнаёт о раскладке кадром позже, шлёт свой размер контента и
+   * едет к тому концу, который у него сейчас, — ровно на этих расхождениях
+   * прилипание и терялось.
+   */
+  const createLiveChat = () => {
+    let data = rows(40, "m", 0);
+    const overrides = {
+      getFixedItemSize: undefined,
+      keyExtractor: (item: IRow) => item.id,
+      initialScroll: { type: "end" } as const,
+      maintainScrollAtEnd: true,
+      maintainScrollAtEndAnimated: true,
+      maintainVisibleContentPositionData: true,
+      maintainVisibleContentPositionSize: true,
+      drawDistance: 250,
+    };
+    const { store, runtime, adapter } = createRuntime(data, overrides);
+    const native = {
+      offset: 0,
+      height: 0,
+      /** Размер, о котором список уже знает. */
+      reported: 0,
+      target: undefined as number | undefined,
+    };
+    const max = () => Math.max(0, native.height - SCROLL_LENGTH);
+    const targets: number[] = [];
+
+    (adapter.getOffset as jest.Mock).mockImplementation(() => native.offset);
+    (adapter.scrollToOffset as jest.Mock).mockImplementation((to: number) => {
+      native.offset = Math.min(to, max());
+      runtime.setScroll(native.offset);
+    });
+    (adapter.scrollToEnd as jest.Mock).mockImplementation(
+      (animated: boolean) => {
+        // Команда идёт следом за коммитом: строки к ней уже смонтированы.
+        native.height = store.peek("totalSize") ?? 0;
+        targets.push(max());
+        native.target = max();
+        if (!animated) native.offset = max();
+      },
+    );
+
+    // Компенсацию нативный слой применяет сам, в одном кадре с раскладкой.
+    let adjusted = store.peek("scrollAdjust") ?? 0;
+
+    store.listen("scrollAdjust", value => {
+      native.height = store.peek("totalSize") ?? 0;
+      native.offset += (value ?? 0) - adjusted;
+      adjusted = value ?? 0;
+    });
+
+    const sizes = new Map<string, number>();
+    const frame = () => {
+      // Замер новых строк приходит сразу после их коммита.
+      for (const key of boundKeys(store))
+        runtime.setItemSize(key, sizes.get(key) ?? ROW);
+
+      const height = store.peek("totalSize") ?? 0;
+
+      if (height !== native.reported) {
+        native.height = height;
+        native.reported = height;
+        runtime.setContentSize(height);
+      }
+      if (native.target !== undefined && native.offset !== native.target) {
+        const left = native.target - native.offset;
+
+        native.offset =
+          Math.abs(left) < 2
+            ? native.target
+            : native.offset + left / (ANIMATION_FRAMES / 3);
+        runtime.setScroll(native.offset);
+      }
+      nextFrame();
+    };
+    const wait = (count: number) => {
+      for (let i = 0; i < count; i++) frame();
+    };
+
+    wait(120);
+    native.offset = max();
+    runtime.setScroll(native.offset);
+    wait(20);
+    targets.length = 0;
+
+    return {
+      runtime,
+      native,
+      targets,
+      wait,
+      left: () => runtime.getContentSize() - SCROLL_LENGTH - native.offset,
+      /** Правка сообщения: новый объект в данных и новая высота замером. */
+      edit: (key: string, size: number) => {
+        sizes.set(key, size);
+        data = data.map(row => (row.id === key ? { ...row } : row));
+        runtime.setProps(createProps(data, overrides));
+      },
+      /** Верх строки на экране. */
+      topOf: (key: string) => runtime.getPositionByKey(key)! - native.offset,
+      receive: (count = 1) => {
+        data = [...data, ...rows(count, `new${data.length}-`, 0)];
+        runtime.setProps(createProps(data, overrides));
+      },
+    };
+  };
+
+  it("новое сообщение показывается целиком и одним движением", () => {
+    const chat = createLiveChat();
+
+    expect(chat.left()).toBeCloseTo(0);
+    chat.receive();
+    chat.wait(60);
+
+    expect(chat.left()).toBeCloseTo(0);
+    // Доезд по недомеренному контенту — это два движения вместо одного: лента
+    // дёргается, а потом едет.
+    expect(chat.targets).toEqual([chat.native.offset]);
+  });
+
+  it("правка сообщения у конца раздвигает ленту вверх, а не толкает низ", () => {
+    // Держи список верх — всё под правкой прыгнуло бы вниз и анимированно
+    // вернулось: у конца пользователь смотрит на последние сообщения.
+    const chat = createLiveChat();
+    const before = chat.topOf("m39");
+
+    chat.edit("m37", ROW + 140);
+    for (let i = 0; i < 30; i++) {
+      chat.wait(1);
+      expect(Math.abs(chat.topOf("m39") - before)).toBeLessThanOrEqual(1);
+    }
+
+    expect(chat.left()).toBeCloseTo(0);
+  });
+
+  it("пачка выше экрана не теряет конец", () => {
+    const chat = createLiveChat();
+
+    chat.receive(12);
+    chat.wait(90);
+
+    expect(chat.left()).toBeCloseTo(0);
+  });
+
+  it("сообщения чаще, чем длится доезд, ленту от конца не отрывают", () => {
+    const chat = createLiveChat();
+
+    for (let i = 0; i < 20; i++) {
+      chat.receive();
+      chat.wait(6);
+      // Отставание — пара последних строк, а не вся серия.
+      expect(chat.left()).toBeLessThan(ROW * 4);
+    }
+    chat.wait(60);
+
+    expect(chat.left()).toBeCloseTo(0);
+  });
+
+  it("палец, уводящий ленту от конца, не перебивается замером сверху", () => {
+    // Первые точки жеста — ещё «у конца», и замер строки над экраном в этот
+    // момент запускал доезд: лента рвалась из-под пальца вниз.
+    const chat = createLiveChat();
+
+    chat.runtime.onGestureBegin();
+    chat.runtime.setScroll((chat.native.offset -= 20));
+    chat.runtime.setItemSize("m30", ROW + 40);
+    chat.wait(10);
+
+    expect(chat.targets).toEqual([]);
+  });
+
+  it("инерция прочь от конца не перебивается сообщением", () => {
+    const chat = createLiveChat();
+
+    chat.runtime.onGestureBegin();
+    chat.runtime.setScroll((chat.native.offset -= 20));
+    chat.runtime.onGestureEnd();
+    chat.runtime.setScroll((chat.native.offset -= 10));
+    chat.receive();
+    chat.wait(4);
+
+    expect(chat.targets).toEqual([]);
+  });
+
+  it("палец посреди доезда останавливает его насовсем", () => {
+    const chat = createLiveChat();
+
+    chat.receive(12);
+    chat.wait(6);
+    chat.runtime.onGestureBegin();
+    chat.native.target = undefined;
+    chat.runtime.setScroll((chat.native.offset -= 300));
+    chat.runtime.onGestureEnd();
+
+    const held = chat.native.offset;
+
+    chat.receive();
+    chat.wait(60);
+
+    expect(chat.native.offset).toBe(held);
   });
 });

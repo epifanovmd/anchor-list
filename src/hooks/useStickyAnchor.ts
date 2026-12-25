@@ -41,7 +41,16 @@ export const useStickyAnchor = (index: number): IStickyAnchor => {
   const last = useRef<IStickyAnchor | undefined>(undefined);
 
   const subscribe = useCallback(
-    (onChange: () => void) => store.listen("totalSize", onChange),
+    (onChange: () => void) => {
+      // Второй сигнал — о сдвиге слоя: высота контента при нём та же, а якорь
+      // выше экрана переехал.
+      const unsubscribes = [
+        store.listen("totalSize", onChange),
+        store.listen("heldShift", onChange),
+      ];
+
+      return () => unsubscribes.forEach(unsubscribe => unsubscribe());
+    },
     [store],
   );
 

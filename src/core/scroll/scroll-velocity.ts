@@ -27,6 +27,14 @@ export class ScrollVelocityTracker {
     if (this.samples.length > MAX_SAMPLES) this.samples.shift();
   }
 
+  /** Сдвинуть историю вместе с контентом: свой сдвиг списка — не движение. */
+  shift(delta: number): void {
+    this.samples = this.samples.map(({ scroll, time }) => ({
+      scroll: scroll + delta,
+      time,
+    }));
+  }
+
   /** Забыть историю: следующая скорость посчитается с нуля. */
   reset(): void {
     this.samples = [];

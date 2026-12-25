@@ -14,6 +14,7 @@ import { listPerf, perfNow } from "../../perf";
 export class LayoutScheduler {
   private readonly run: () => void;
   private pending = false;
+  private frame: number | undefined;
 
   constructor(run: () => void) {
     this.run = run;
@@ -32,12 +33,32 @@ export class LayoutScheduler {
 
     const scheduledAt = listPerf.enabled ? perfNow() : 0;
 
-    requestAnimationFrame(() => {
+    this.frame = requestAnimationFrame(() => {
+      this.frame = undefined;
       // Задержка до кадра — прямая мера занятости JS-потока: пока он занят,
       // измеренные высоты не применяются, и на экране остаются оценочные.
       listPerf.sample("flushDelayMs", perfNow() - scheduledAt);
       this.pending = false;
       this.run();
     });
+  }
+
+  /**
+   * Применить накопленное сейчас, не дожидаясь кадра.
+   *
+   * Нужно тому, кто собрался публиковать раскладку раньше: замеры в ней уже
+   * учтены, а компенсация — ещё нет.
+   *
+   * @returns false, если применять нечего.
+   */
+  flush(): boolean {
+    if (!this.pending) return false;
+
+    if (this.frame !== undefined) cancelAnimationFrame(this.frame);
+    this.frame = undefined;
+    this.pending = false;
+    this.run();
+
+    return true;
   }
 }

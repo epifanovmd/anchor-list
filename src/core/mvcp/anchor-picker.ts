@@ -88,6 +88,8 @@ export const pickAnchors = ({
   const anchors: IAnchor[] = [];
   /** Строки, чей верх выше кромки вьюпорта — запасной вариант. */
   const partial: IAnchor[] = [];
+  /** Неизмеренные строки ниже кромки — если лучше ничего не нашлось. */
+  const unmeasured: IAnchor[] = [];
   let skippedUnmeasured = 0;
 
   for (let index = firstIndex; index < count; index++) {
@@ -103,12 +105,23 @@ export const pickAnchors = ({
     // Вьюпорт кончился: дальше искать нечего.
     if (position > viewportEnd) break;
 
-    // У неизмеренного элемента позиция оценочная: доводить по ней нечего.
+    const isAllowed = shouldRestorePosition?.(index) ?? true;
+
+    // У неизмеренной строки позиция оценочная: пока есть измеренная, опорой она
+    // не становится. Ждущая замера места не занимает вовсе — держаться не за что.
     if (!metrics.hasMeasured(key)) {
       skippedUnmeasured++;
+      if (
+        isAllowed &&
+        position >= scroll &&
+        !metrics.isPending(key) &&
+        unmeasured.length < ANCHOR_CANDIDATES
+      ) {
+        unmeasured.push({ key, index, position });
+      }
       continue;
     }
-    if (shouldRestorePosition && !shouldRestorePosition(index)) continue;
+    if (!isAllowed) continue;
 
     if (position < scroll) {
       partial.push({ key, index, position });
@@ -120,8 +133,10 @@ export const pickAnchors = ({
     if (anchors.length >= ANCHOR_CANDIDATES) break;
   }
 
+  const measured = anchors.length > 0 ? anchors : partial;
+
   return {
-    anchors: anchors.length === 0 ? partial : anchors,
+    anchors: measured.length > 0 ? measured : unmeasured,
     firstIndex,
     viewportEnd,
     skippedUnmeasured,

@@ -7,6 +7,7 @@ import {
   logLayoutContent,
   logLayoutMeasure,
   logLayoutRange,
+  logMvcpRelease,
   logMvcpSkip,
   logScrollEvent,
   logScrollJump,
@@ -69,6 +70,20 @@ import {
 import { StickyAnchors, StickyPublisher } from "../sticky";
 import { ViewabilityTracker } from "../viewability";
 import type { IAnchorListRuntimeProps } from "./runtime-props";
+
+/**
+ * Ближе к началу контента сдвиг раскладкой не держится: доля экрана и время.
+ *
+ * Время — запас на бросок: за него сдвиг должен дойти до нативного слоя, иначе
+ * лента упёрлась бы в нативный ноль, за которым строки ещё есть.
+ */
+const HELD_HEADROOM_SCREENS = 0.5;
+const HELD_HEADROOM_MS = 120;
+/** Пауза между проверками, что лента встала, мс. */
+const HELD_SETTLE_MS = 60;
+
+/** Сколько строк вплотную к видимым ждёт замера, когда история задела экран. */
+const AWAIT_NEAR_ANCHOR = 4;
 
 /** Меньшая незакрытая полоса — округление раскладки, а не дыра в кадре. */
 const MIN_BLANK_PX = 1;
@@ -160,6 +175,8 @@ interface ILanding {
   indices: number[];
   /** Держать цель на месте, пока над ней доезжают замеры. */
   hold?: boolean;
+  /** Чем переезжать; без него — мгновенным скроллом к `resolve`. */
+  go?: () => void;
   /** Что делать, когда переезд дошёл до экрана: доехать анимацией. */
   then?: () => void;
   frames: number;
@@ -308,6 +325,23 @@ export class ListRuntime<TItem> {
   private missingTargetReported = false;
   /** Меняется только когда данные или геометрия требуют полной публикации. */
   private layoutRevision = 0;
+  /**
+   * Был ли список у конца до первого замера пачки.
+   *
+   * Снимается вместе с первым замером, а не читается при применении: между ними
+   * нативный слой успевает прислать размер контента, пороги пересчитываются по
+   * уже выросшим строкам, и флаг отвечает «не у конца» — ровно из-за того
+   * сообщения, к которому и надо доехать.
+   */
+  private atEndBeforeMeasure: boolean | undefined;
+  /** Сдвиг, принятый раскладкой вместо скролла; см. {@link absorbShift}. */
+  private heldShift = 0;
+  /** Палец на экране или ещё не кончилась инерция после него. */
+  private touching = false;
+  /** Нативное смещение из последнего события — у начала сдвиг не держится. */
+  private nativeOffset = 0;
+  private settleOffset: number | undefined;
+  private settleTimer: ReturnType<typeof setTimeout> | undefined;
   private requestRevision = 0;
   /**
    * Мгновенный переход, ждущий отрисовки своих строк; см. {@link scrollToIndex}.
@@ -345,11 +379,11 @@ export class ListRuntime<TItem> {
 
     this.items = new ItemSource({
       metrics: this.metrics,
-      shouldAwaitMeasure: change => this.isNearScreen(change),
+      getAwaitLimit: change => this.getAwaitLimit(change),
     });
     this.scheduler = new LayoutScheduler(() => this.flushLayout());
     this.contentSize = new ContentSize({
-      metrics: this.metrics,
+      metrics: { getTotalSize: () => this.getLayerSize() },
       isFlushPending: () => this.scheduler.isPending(),
     });
 
@@ -372,6 +406,7 @@ export class ListRuntime<TItem> {
       // посчитанная из этой высоты, разъедется со смещением на высоту шапки.
       getContentSize: () => this.contentSize.get() - this.getContentOrigin(),
       shouldRestorePosition: index => this.canAnchorAt(index),
+      absorb: applied => this.absorbShift(applied),
     });
 
     this.sticky = new StickyAnchors({ metrics: this.metrics });
@@ -394,8 +429,9 @@ export class ListRuntime<TItem> {
         next !== undefined &&
         (this.props.itemsAreEqual?.(prev as TItem, next as TItem, index) ??
           false),
-      getStickyLimit: index => this.sticky.getLimitOf(index),
+      getStickyLimit: index => this.getStickyLimit(index),
       pixelRatio: props.pixelRatio,
+      getHeldShift: () => this.heldShift,
     });
 
     this.endSpace = new AnchoredEndSpace({
@@ -474,22 +510,34 @@ export class ListRuntime<TItem> {
   }
 
   /**
-   * Попадут ли строки правки на экран раньше, чем до них дойдёт прокрутка.
+   * Скольким строкам правки ждать замера, прежде чем занять место.
    *
-   * Ниже запаса отрисовки — нет: они лишь удлиняют контент. Выше него — нет,
-   * только если список держит позицию и при смене данных, и при замерах: иначе
-   * контент сдвинется на экран либо сразу, либо позже, когда оценка разойдётся
-   * с замером. Границы запаса — по прежним данным: индексы правки до её начала
-   * те же, а конец считается по ушедшим строкам.
+   * Ждущая строка монтируется сразу, и разом смонтированная страница — это
+   * пропущенные кадры посреди броска. Поэтому ждут лишь те, кого видно:
+   * - ниже запаса отрисовки — никто: такие строки лишь удлиняют контент;
+   * - выше экрана — никто, если список держит позицию и при смене данных, и при
+   *   замерах: запас дойдёт до них сам и по частям. Без удержания контент
+   *   сдвинулся бы на экран сразу или позже, на разницу оценки и замера;
+   * - выше опоры, но задевая экран, — несколько ближайших. Так приходит история
+   *   того же дня: разделитель у верха ленты встаёт выше неё.
+   *
+   * Границы — по прежним данным: индексы правки до её начала те же, а конец
+   * считается по ушедшим строкам.
    */
-  private isNearScreen({ start, removed }: IListDataChange): boolean {
-    if (start > this.range.endBuffered + 1) return false;
+  private getAwaitLimit({ start, removed }: IListDataChange): number {
+    if (start > this.range.endBuffered + 1) return 0;
+    if (
+      !this.props.maintainVisibleContentPositionData ||
+      !this.props.maintainVisibleContentPositionSize
+    ) {
+      return Infinity;
+    }
 
-    return !(
-      this.props.maintainVisibleContentPositionData &&
-      this.props.maintainVisibleContentPositionSize &&
-      start + removed < this.range.startBuffered
-    );
+    const end = start + removed;
+
+    if (end <= this.range.start) return 0;
+
+    return end <= this.mvcp.getAnchorIndex() ? AWAIT_NEAR_ANCHOR : Infinity;
   }
 
   /** Привязка к нативному скроллу; вызывается при монтировании списка. */
@@ -559,10 +607,22 @@ export class ListRuntime<TItem> {
     if (index < 0 || index >= this.items.getCount()) return undefined;
 
     return {
-      position: this.metrics.getPosition(index),
+      position: this.metrics.getPosition(index) - this.heldShift,
       size: this.metrics.getSize(index),
-      limit: this.sticky.getLimitOf(index),
+      limit: this.getStickyLimit(index),
     };
+  }
+
+  /** Предел якоря в координатах слоя — тех же, что у его контейнера. */
+  private getStickyLimit(index: number): number | undefined {
+    const limit = this.sticky.getLimitOf(index);
+
+    return limit === undefined ? undefined : limit - this.heldShift;
+  }
+
+  /** Высота слоя строк: метрики без сдвига, принятого вместо скролла. */
+  private getLayerSize(): number {
+    return this.metrics.getTotalSize() - this.heldShift;
   }
 
   /** Смещение скролла в координатах контента — то же, что у нативного. */
@@ -639,7 +699,7 @@ export class ListRuntime<TItem> {
    */
   setHeaderSize(size: number, offset = 0): void {
     const origin = offset + size;
-    const delta = origin - this.getContentOrigin();
+    const delta = origin - this.getHeaderEnd();
 
     this.store.set("headerSize", size);
     // Прилипание живёт на UI-потоке и складывать начало координат само не
@@ -759,8 +819,26 @@ export class ListRuntime<TItem> {
 
     // Новый контент удлинил список: если пользователь стоял у конца, держим его там.
     if (this.didLayout && !this.initialScroll.isActive()) {
-      this.maintainAtEnd.run(wasAtEnd);
+      this.followEnd(wasAtEnd);
     }
+  }
+
+  /**
+   * Доехать до конца, если лента там стояла и её не уводят.
+   *
+   * «У конца» — это расстояние, а не намерение: первые точки жеста и начало
+   * инерции прочь от конца ещё в пределах порога. Доезд в этот момент рвал бы
+   * ленту из-под пальца.
+   */
+  private followEnd(wasAtEnd: boolean): void {
+    const isLeaving =
+      this.touching ||
+      (!this.atRest &&
+        this.scrollDirection < 0 &&
+        !this.programmatic.isActive() &&
+        !this.maintainAtEnd.isActive());
+
+    if (!isLeaving) this.maintainAtEnd.run(wasAtEnd);
   }
 
   /** Новый размер вьюпорта. */
@@ -794,6 +872,13 @@ export class ListRuntime<TItem> {
       logScrollStale({ offset, current: this.getScroll() });
 
       return;
+    }
+
+    const ownShift = this.mvcp.takeConfirmedShift();
+
+    if (ownShift !== 0) {
+      this.velocity.shift(ownShift);
+      if (this.lastEventOffset !== undefined) this.lastEventOffset += ownShift;
     }
 
     const previousEvent = this.lastEventOffset;
@@ -839,6 +924,7 @@ export class ListRuntime<TItem> {
     // от того, измерилась ли уже шапка, и на её замере не даёт скачка.
     this.scrollDirection = Math.sign(offset - (previousEvent ?? offset));
     this.scroll = scroll;
+    this.nativeOffset = fresh;
 
     // Свой переезд — не движение пользователя. Скролл к позиции прыгает на
     // тысячи точек за одно событие, и посчитанная по нему скорость выходит
@@ -854,6 +940,9 @@ export class ListRuntime<TItem> {
     }
     this.atRest = false;
     this.scheduleIdleVelocity();
+    if (this.heldShift !== 0 && !this.canHoldShift(this.heldShift)) {
+      this.releaseHeldShift();
+    }
 
     // На скрабе слияние вредит: проход стоит доли миллисекунды, а каждый
     // пропущенный оставляет на экране картинку, отставшую на несколько экранов.
@@ -879,7 +968,10 @@ export class ListRuntime<TItem> {
       listPerf.count("passDeferred");
       this.deferPass();
     } else {
-      this.runScrollPass();
+      // Замеры уже в раскладке, а компенсация по ним ждёт конца кадра: проход
+      // до неё показал бы новые позиции без сдвига. Применение и есть проход —
+      // по тому же, свежему смещению.
+      if (!this.scheduler.flush()) this.runScrollPass();
       this.markPassInFrame();
     }
 
@@ -927,6 +1019,7 @@ export class ListRuntime<TItem> {
       // Запас подрезки снимается вместе с движением: пересчёт нужен, чтобы
       // строки вплотную за кадром снова закрылись своими границами.
       this.calculateItemsInView();
+      this.settleHeldShift();
     }, SCROLL_IDLE_MS);
   }
 
@@ -935,6 +1028,7 @@ export class ListRuntime<TItem> {
     // Палец на экране — движение вот-вот начнётся, и запас подрезки нужен
     // раньше первого события скролла.
     this.atRest = false;
+    this.touching = true;
     // Нативный слой читает точки снапа, когда палец отпускает экран: к этому
     // моменту они должны быть посчитаны по тому, что измерилось в полёте.
     this.publishSnapOffsets();
@@ -952,6 +1046,10 @@ export class ListRuntime<TItem> {
   onGestureEnd(): void {
     this.edges.prepareForNextGesture();
     this.allowedEdge = undefined;
+    this.touching = false;
+    // Лента могла встать ещё под пальцем: события кончились раньше жеста, и
+    // напомнить о накопленном больше некому.
+    if (this.atRest) this.settleHeldShift();
   }
 
   /**
@@ -1031,7 +1129,17 @@ export class ListRuntime<TItem> {
     const near = animated ? this.getNearOffset(maxScroll) : undefined;
 
     if (near === undefined) {
-      this.programmatic.toEnd(animated);
+      const indices = animated ? [] : this.getLandingIndices(maxScroll);
+
+      if (indices.some(index => !this.isBuffered(index))) {
+        this.startLanding({
+          resolve: () => this.store.peek("maxScroll"),
+          indices,
+          go: () => this.programmatic.toEnd(false),
+        });
+      } else {
+        this.programmatic.toEnd(animated);
+      }
 
       return;
     }
@@ -1225,6 +1333,7 @@ export class ListRuntime<TItem> {
     resolve: () => number | undefined;
     indices: number[];
     hold?: boolean;
+    go?: () => void;
     then?: () => void;
   }): void {
     this.cancelLanding();
@@ -1285,7 +1394,8 @@ export class ListRuntime<TItem> {
 
       // Строки цели остаются в запросах до события переезда: снять их раньше
       // значит размонтировать то, на что скролл вот-вот приедет.
-      this.programmatic.toOffset(offset, false);
+      if (landing.go) landing.go();
+      else this.programmatic.toOffset(offset, false);
 
       if (landing.hold) this.holdLanded();
 
@@ -1440,7 +1550,7 @@ export class ListRuntime<TItem> {
       if (tooFast) {
         listPerf.count("mvcpSkippedFast");
       } else {
-        this.mvcp.capture("размер");
+        this.mvcp.capture("размер", this.isGrowingAtEnd(key));
       }
     }
 
@@ -1484,10 +1594,30 @@ export class ListRuntime<TItem> {
       });
     }
 
+    this.atEndBeforeMeasure ??=
+      this.store.peek("isWithinMaintainScrollAtEndThreshold") ?? false;
     this.metrics.setMeasuredSize(key, size);
     this.layoutRevision++;
 
     this.scheduler.schedule();
+  }
+
+  /**
+   * Меняется строка, уже стоявшая в ленте, а лента стоит у конца.
+   *
+   * Тогда держать надо низ: правка сообщения раздвигает ленту вверх. Удержание
+   * по верхней строке толкнуло бы всё под правкой вниз, а прилипание к концу
+   * тут же повезло бы обратно. Новой строки это не касается — её приезд и есть
+   * то движение, которое пользователь должен увидеть.
+   */
+  private isGrowingAtEnd(key: string): boolean {
+    return (
+      this.props.maintainScrollAtEnd &&
+      !this.isMoving() &&
+      !this.maintainAtEnd.isTravelling() &&
+      this.metrics.hasMeasured(key) &&
+      (this.store.peek("isWithinMaintainScrollAtEndThreshold") ?? false)
+    );
   }
 
   /**
@@ -1562,6 +1692,7 @@ export class ListRuntime<TItem> {
 
     if (this.items.getCount() === 0) {
       this.range = { ...EMPTY_RANGE };
+      this.heldShift = 0;
       this.binder.releaseAll();
       this.store.set("totalSize", 0);
       this.publishVisibleRange();
@@ -1588,7 +1719,8 @@ export class ListRuntime<TItem> {
     this.bindContainers();
 
     if (listPerf.enabled || layoutDebug.enabled) this.reportBlankSpace("after");
-    this.store.set("totalSize", this.metrics.getTotalSize());
+    this.store.set("totalSize", this.getLayerSize());
+    this.store.set("heldShift", this.heldShift);
     this.publishVisibleRange();
     this.publishGeometry();
     if (this.atRest) this.publishSnapOffsets();
@@ -1625,6 +1757,7 @@ export class ListRuntime<TItem> {
       clearTimeout(this.idleTimer);
       this.idleTimer = undefined;
     }
+    if (this.settleTimer !== undefined) clearTimeout(this.settleTimer);
     this.viewability.dispose();
     this.mvcp.reset();
     this.maintainAtEnd.dispose();
@@ -1642,9 +1775,120 @@ export class ListRuntime<TItem> {
    * Раскладка элементов начинается с нуля, а в контенте над ними лежат отступ
    * контейнера и шапка. Величина нужна везде, где позиция элемента
    * превращается в `contentOffset`.
+   *
+   * Принятый раскладкой сдвиг входит сюда же: позиции в метриках уже новые, а
+   * нативное смещение ещё прежнее, и разница между ними — ровно он.
    */
   private getContentOrigin(): number {
+    return this.getHeaderEnd() - this.heldShift;
+  }
+
+  /** Конец шапки в координатах контента. */
+  private getHeaderEnd(): number {
     return this.store.peek("contentOrigin") ?? 0;
+  }
+
+  /** Лента едет: под пальцем, по инерции или только что ехала. */
+  private isMoving(): boolean {
+    return this.touching || !this.atRest;
+  }
+
+  /**
+   * Принять компенсацию раскладкой, а не скроллом.
+   *
+   * Зачем: сдвинуть `contentOffset` посреди жеста можно, но у жеста и инерции
+   * своя модель движения, и на своём такте UIKit иногда ставит смещение по
+   * прежней. Лента на кадр прыгает на величину сдвига и обратно — на чате с
+   * неизмеренной историей это десятки точек по нескольку раз за бросок.
+   *
+   * Поэтому в движении видимые строки и смещение не трогаются вовсе:
+   * раздвигаются строки выше экрана. Накопленное отдаётся нативному слою одним
+   * сдвигом, когда лента встала, — см. {@link releaseHeldShift}.
+   *
+   * Попутно это и дешевле: на замер строки над экраном перестают переезжать
+   * все контейнеры ниже неё.
+   */
+  private absorbShift(applied: number): boolean {
+    if (!this.canHoldShift(this.heldShift + applied)) return false;
+
+    this.heldShift += applied;
+    this.layoutRevision++;
+
+    return true;
+  }
+
+  /**
+   * Можно ли держать такой сдвиг дальше.
+   *
+   * У начала контента нельзя: строки, ушедшие выше нативного нуля, прокруткой
+   * не достать, а при сдвиге в другую сторону там осталась бы пустота.
+   */
+  private canHoldShift(shift: number): boolean {
+    const { props } = this;
+
+    if (
+      !this.isMoving() ||
+      !(
+        props.maintainVisibleContentPositionData ||
+        props.maintainVisibleContentPositionSize
+      )
+    ) {
+      return false;
+    }
+
+    const approach = Math.max(0, -this.velocity.get()) * HELD_HEADROOM_MS;
+
+    return (
+      this.nativeOffset >
+      Math.max(this.scrollLength * HELD_HEADROOM_SCREENS, approach) +
+        Math.max(0, -shift)
+    );
+  }
+
+  /** Отдать накопленный сдвиг нативному слою. */
+  private releaseHeldShift(): void {
+    const shift = this.heldShift;
+
+    if (shift === 0) return;
+
+    logMvcpRelease({
+      shift: signed(shift),
+      offset: this.nativeOffset,
+      velocity: this.velocity.get(),
+      moving: this.isMoving(),
+    });
+    this.heldShift = 0;
+    this.layoutRevision++;
+    this.store.batch(() => {
+      this.mvcp.release(shift, this.scroll - shift);
+      this.calculateItemsInView();
+    });
+  }
+
+  /**
+   * Лента, похоже, встала: отдать накопленное, если она и правда стоит.
+   *
+   * Тишины событий мало: в JS они уходят шагами, и на медленном хвосте инерции
+   * пауза между ними длиннее ожидания. Поэтому живое смещение сверяется с
+   * прошлой проверкой.
+   */
+  private settleHeldShift(): void {
+    if (this.settleTimer !== undefined) clearTimeout(this.settleTimer);
+    this.settleTimer = undefined;
+
+    if (this.heldShift === 0 || this.touching) return;
+
+    const live = this.adapter?.getOffset?.();
+
+    if (live === this.settleOffset || live === undefined) {
+      this.settleOffset = undefined;
+      this.releaseHeldShift();
+
+      return;
+    }
+
+    this.settleOffset = live;
+    this.settleTimer = setTimeout(() => this.settleHeldShift(), HELD_SETTLE_MS);
   }
 
   /**
@@ -1754,6 +1998,9 @@ export class ListRuntime<TItem> {
       adapter: () => this.adapter,
       enabled: this.props.maintainScrollAtEnd,
       animated: this.props.maintainScrollAtEndAnimated,
+      isLayoutPending: () =>
+        this.scheduler.isPending() ||
+        this.metrics.getPendingIndices().length > 0,
     };
   }
 
@@ -1763,8 +2010,11 @@ export class ListRuntime<TItem> {
     // До применения замеров: выросшая строка уводит список от конца так же, как
     // добавленная, — см. {@link MaintainScrollAtEnd.run}.
     const wasAtEnd =
-      this.store.peek("isWithinMaintainScrollAtEndThreshold") ?? false;
+      this.atEndBeforeMeasure ??
+      this.store.peek("isWithinMaintainScrollAtEndThreshold") ??
+      false;
 
+    this.atEndBeforeMeasure = undefined;
     this.lastFlushAt = Date.now();
     this.metrics.clearPending();
 
@@ -1788,7 +2038,7 @@ export class ListRuntime<TItem> {
     this.readiness.reveal();
 
     if (this.didLayout && !this.initialScroll.isActive()) {
-      this.maintainAtEnd.run(wasAtEnd);
+      this.followEnd(wasAtEnd);
     }
 
     if (listPerf.enabled) {
@@ -1822,13 +2072,22 @@ export class ListRuntime<TItem> {
   private restoreVisiblePosition(reason: string): void {
     this.store.batch(() => {
       const scroll = this.scroll;
-      const predicted = scroll + this.mvcp.peekShift();
+      const held = this.heldShift;
+      const shift = this.mvcp.peekShift();
+      const predicted = scroll + shift;
+      // Кому достанется сдвиг — раскладке или скроллу, — решено уже здесь:
+      // строки обязаны разложиться сразу с ним, иначе понадобился бы второй
+      // проход.
+      const predictedHeld =
+        shift !== 0 && this.canHoldShift(held + shift) ? held + shift : held;
 
       this.restoring = true;
+      this.heldShift = predictedHeld;
       this.scroll = predicted;
       this.calculateItemsInView();
 
       // Сдвиг считается от настоящего смещения, а не от предсказанного.
+      this.heldShift = held;
       this.scroll = scroll;
       this.scroll = this.mvcp.restore(reason);
 
@@ -1844,7 +2103,7 @@ export class ListRuntime<TItem> {
       // Считается отдельно: это самый дорогой из проходов — полная привязка
       // всего буферизованного набора вторым разом за один flush, — и по общим
       // числам он не отделяется от проходов, вызванных событиями скролла.
-      if (this.scroll !== predicted) {
+      if (this.scroll !== predicted || this.heldShift !== predictedHeld) {
         listPerf.count("mvcpSecondPass");
         this.calculateItemsInView();
       }

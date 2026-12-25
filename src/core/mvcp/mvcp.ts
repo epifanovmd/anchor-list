@@ -13,6 +13,7 @@ import type { IAnchor } from "./anchor-picker";
 import { pickAnchors, resolveAnchor } from "./anchor-picker";
 import { ScrollAdjust } from "./scroll-adjust";
 import { ShiftQueue } from "./shift-queue";
+import type { IShiftSolution } from "./shift-solver";
 import { MIN_SHIFT, solveShift } from "./shift-solver";
 
 /** Зависимости удержания видимой позиции. */
@@ -31,6 +32,12 @@ export interface IMvcpOptions {
   getContentSize: () => number;
   /** Разрешён ли элемент как якорь восстановления. */
   shouldRestorePosition?: (index: number) => boolean;
+  /**
+   * Принять сдвиг раскладкой, не трогая нативное смещение.
+   *
+   * @returns false — принять нельзя, сдвигается сам ScrollView.
+   */
+  absorb?: (applied: number) => boolean;
 }
 
 /**
@@ -65,6 +72,8 @@ export class MaintainVisibleContentPosition {
   private anchors: IAnchor[] = [];
   /** Якорь снят и ждёт восстановления. */
   private armed = false;
+  /** Высота строк на момент снятия, если держится низ, а не строка. */
+  private heldEnd: number | undefined;
   /** Недоведённая доля точки — дожимается следующим проходом. */
   private residual = 0;
 
@@ -89,15 +98,25 @@ export class MaintainVisibleContentPosition {
     return this.armed;
   }
 
+  /** Индекс опоры до изменения; -1 — опоры нет. */
+  getAnchorIndex(): number {
+    return this.armed ? (this.anchors[0]?.index ?? -1) : -1;
+  }
+
   /**
    * Снять якорь перед изменением раскладки.
    *
    * Повторный вызов до восстановления игнорируется: если в одну пачку попали и
    * измерение ячейки, и смена данных, базой должна остаться раскладка до первого
    * из этих изменений.
+   *
+   * @param toEnd держать конец контента: лента стоит у него, и на месте должно
+   * остаться последнее, а не первое на экране.
    */
-  capture(_reason: string): void {
+  capture(_reason: string, toEnd = false): void {
     if (this.armed) return;
+
+    this.heldEnd = toEnd ? this.options.metrics.getTotalSize() : undefined;
 
     listPerf.count("mvcpCapture");
     this.armed = true;
@@ -144,9 +163,54 @@ export class MaintainVisibleContentPosition {
   peekShift(): number {
     if (!this.armed) return 0;
 
-    const resolved = resolveAnchor(this.anchors, this.options.metrics);
+    const resolved = this.resolve();
 
-    return resolved ? resolved.position - resolved.anchor.position : 0;
+    if (!resolved) return 0;
+
+    // Ровно то, что применит {@link restore}, вместе с округлением: разойдись
+    // они на долю точки, раскладку пришлось бы считать вторым проходом.
+    const scroll = this.options.getScroll();
+    const { settled, applied } = this.solve(
+      scroll,
+      resolved.position - resolved.anchor.position,
+    );
+
+    return Math.abs(applied) < MIN_SHIFT
+      ? settled - scroll
+      : settled + applied - scroll;
+  }
+
+  /** Опора, пережившая изменение, — строка или сам конец контента. */
+  private resolve(): ReturnType<typeof resolveAnchor> {
+    if (this.heldEnd === undefined) {
+      return resolveAnchor(this.anchors, this.options.metrics);
+    }
+
+    return {
+      anchor: { key: "", index: -1, position: this.heldEnd },
+      position: this.options.metrics.getTotalSize(),
+      candidate: 0,
+    };
+  }
+
+  private solve(scroll: number, moved: number): IShiftSolution {
+    return solveShift({
+      scroll,
+      moved,
+      residual: this.residual,
+      contentSize: this.options.getContentSize(),
+      scrollLength: this.options.getScrollLength(),
+    });
+  }
+
+  /**
+   * Отдать нативному слою сдвиг, принятый раньше раскладкой.
+   *
+   * @param scroll смещение, от которого он отсчитывается.
+   */
+  release(applied: number, scroll: number): void {
+    this.adjust.add(applied);
+    this.queue.push(applied, scroll);
   }
 
   /**
@@ -162,13 +226,14 @@ export class MaintainVisibleContentPosition {
     this.armed = false;
 
     const captured = this.anchors;
-    const resolved = resolveAnchor(captured, this.options.metrics);
+    const resolved = this.resolve();
 
     this.anchors = [];
+    this.heldEnd = undefined;
 
     listPerf.count(_reason === "данные" ? "mvcpByData" : "mvcpBySize");
 
-    if (captured.length === 0) {
+    if (captured.length === 0 && resolved === undefined) {
       listPerf.count("mvcpNoAnchor");
       logMvcpNoAnchor({
         reason: _reason,
@@ -210,18 +275,8 @@ export class MaintainVisibleContentPosition {
     reason: string,
     candidate: number,
   ): number {
-    const { getScrollLength, getContentSize } = this.options;
-    const scrollLength = getScrollLength();
-    const contentSize = getContentSize();
     const moved = position - anchor.position;
-
-    const solution = solveShift({
-      scroll,
-      moved,
-      residual: this.residual,
-      contentSize,
-      scrollLength,
-    });
+    const solution = this.solve(scroll, moved);
 
     this.residual = solution.residual;
 
@@ -238,9 +293,9 @@ export class MaintainVisibleContentPosition {
       return solution.settled;
     }
 
-    this.adjust.add(solution.applied);
-
-    this.queue.push(solution.applied, solution.settled);
+    if (!this.options.absorb?.(solution.applied)) {
+      this.release(solution.applied, solution.settled);
+    }
 
     const next = solution.settled + solution.applied;
 
@@ -324,10 +379,16 @@ export class MaintainVisibleContentPosition {
     return this.queue.isStale(offset);
   }
 
+  /** Сколько своего сдвига принесли события скролла с прошлого вопроса. */
+  takeConfirmedShift(): number {
+    return this.queue.takeConfirmed();
+  }
+
   /** Сброс состояния: применённая компенсация остаётся, ожидания снимаются. */
   reset(): void {
     this.armed = false;
     this.anchors = [];
+    this.heldEnd = undefined;
     this.residual = 0;
     this.queue.clear();
   }

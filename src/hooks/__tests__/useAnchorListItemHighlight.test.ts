@@ -20,7 +20,7 @@ jest.mock("react-native-reanimated", () => {
   return {
     useSharedValue: <T>(initial: T) =>
       react.useState(() => ({ value: initial }))[0],
-    withTiming: (value: number) => value,
+    withTiming: jest.fn((value: number) => value),
     withDelay: (_delay: number, value: number) => value,
     // Последний шаг последовательности — то, где прогресс окажется в итоге.
     withSequence: (...values: number[]) => values[values.length - 1],
@@ -126,6 +126,19 @@ describe("useAnchorListItemHighlight", () => {
 
   afterEach(() => {
     jest.useRealTimers();
+  });
+
+  it("строка без подсветки анимаций не заводит", () => {
+    // На броске строки монтируются десятками в секунду, и у каждой «погасить
+    // то, что не горело» — это анимация на UI-потоке, занятом прокруткой.
+    const { withTiming } = require("react-native-reanimated") as {
+      withTiming: jest.Mock;
+    };
+
+    withTiming.mockClear();
+    renderCell(new ListStore(), "k1");
+
+    expect(withTiming).not.toHaveBeenCalled();
   });
 
   it("в покое не подсвечена", () => {

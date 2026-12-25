@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { SharedValue } from "react-native-reanimated";
 import {
   useSharedValue,
@@ -72,10 +78,15 @@ export const useAnchorListItemHighlight = (): IAnchorListItemHighlight => {
   );
 
   const progress = useSharedValue(0);
+  const wasLit = useRef(false);
   const [isHighlighted, setHighlighted] = useState(false);
 
   useEffect(() => {
     if (state === null) {
+      // Не горело — и гасить нечего: эффект приходит сюда и на монтировании.
+      if (!wasLit.current) return;
+
+      wasLit.current = false;
       // Снятие раньше срока или перепривязка контейнера: гаснем плавно, но
       // от текущего значения, а не с полной яркости.
       progress.value = withTiming(0, { duration: DEFAULT_RELEASE_MS });
@@ -85,6 +96,8 @@ export const useAnchorListItemHighlight = (): IAnchorListItemHighlight => {
     }
 
     const { duration, fade } = state;
+
+    wasLit.current = true;
 
     setHighlighted(true);
     progress.value = withSequence(

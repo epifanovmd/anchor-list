@@ -1,4 +1,4 @@
-import React, { ComponentType, memo, useMemo } from "react";
+import React, { ComponentType, memo, useEffect, useMemo, useRef } from "react";
 import { View } from "react-native";
 
 import { useListSignals } from "../hooks";
@@ -8,7 +8,10 @@ import {
   useListHorizontal,
   useListRuntime,
 } from "../model";
-import type { IAnchorListRenderItemProps } from "../types";
+import type {
+  AnchorListStickyEdge,
+  IAnchorListRenderItemProps,
+} from "../types";
 import { getAxisSlotStyle } from "./axis";
 import { getContainerSignalNames } from "./container-signals";
 import type { IAnchorListItemContentProps } from "./ListItemContent";
@@ -70,7 +73,28 @@ export const ListItemContainer = memo<IAnchorListItemContainerProps>(
       [resolvedPosition, resolvedSize],
     );
 
+    /** Кромка, у которой строка стояла в последний раз, и её ключ. */
+    const lastSticky = useRef<
+      { key: string; edge: AnchorListStickyEdge } | undefined
+    >(undefined);
+
+    useEffect(() => {
+      if (stickyEdge && itemKey !== undefined) {
+        lastSticky.current = { key: itemKey, edge: stickyEdge };
+      }
+    }, [stickyEdge, itemKey]);
+
     if (itemKey === undefined || itemIndex === undefined) return null;
+
+    // Строка перестала быть якорем, а рамку оставляет за собой: сменить её на
+    // простую `View` — значит пересоздать содержимое. В чате это сообщение, на
+    // которое пользователь смотрит: новое того же автора забрало у него аватар,
+    // и картинка в пузыре загружалась бы заново. Рамка уйдёт со строкой.
+    const frameEdge =
+      stickyEdge ??
+      (lastSticky.current?.key === itemKey
+        ? lastSticky.current.edge
+        : undefined);
 
     const resolvedItemType = itemType ?? "";
     const contentProps: IAnchorListItemContentProps = {
@@ -87,10 +111,11 @@ export const ListItemContainer = memo<IAnchorListItemContainerProps>(
       ? resolvedItemType
       : itemKey;
 
-    if (stickyEdge) {
+    if (frameEdge) {
       return (
         <ListStickyFrame
-          edge={stickyEdge}
+          edge={frameEdge}
+          active={!!stickyEdge}
           position={resolvedPosition}
           size={resolvedSize}
           scrollLength={resolvedScrollLength}
@@ -102,8 +127,8 @@ export const ListItemContainer = memo<IAnchorListItemContainerProps>(
             <ListItemContent
               key={contentKey}
               {...contentProps}
-              stickyOffset={offset}
-              stickyPinned={pinned}
+              stickyOffset={stickyEdge ? offset : undefined}
+              stickyPinned={stickyEdge ? pinned : undefined}
             />
           )}
         </ListStickyFrame>

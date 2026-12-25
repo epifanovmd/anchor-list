@@ -24,6 +24,13 @@ export interface IAnchorListSignals {
    * другое, обязано брать поправку отсюда, а не складывать её самостоятельно.
    */
   contentOrigin: number;
+  /**
+   * Сдвиг, который раскладка приняла вместо скролла, px.
+   *
+   * Пока лента едет, нативное смещение не трогается: раздвигаются строки выше
+   * экрана. Ненулевой только в движении; см. `ListRuntime.absorbShift`.
+   */
+  heldShift: number;
   /** Высота подвала списка. */
   footerSize: number;
   /** Распорка у конца, поднимающая якорный элемент к верхней кромке. */
@@ -164,6 +171,7 @@ export const INITIAL_SIGNALS: Partial<AnchorListSignalMap> = {
   maxScroll: 0,
   headerSize: 0,
   contentOrigin: 0,
+  heldShift: 0,
   footerSize: 0,
   anchoredEndSpaceSize: 0,
   numContainers: 0,

@@ -113,12 +113,14 @@ describe("pickAnchors", () => {
     expect(anchors.every(anchor => anchor.key !== "fresh")).toBe(true);
   });
 
-  it("не находит якорей, когда весь вьюпорт занят неизмеренным", () => {
-    const metrics = createMetrics(3, false);
+  it("когда измеренных в кадре нет, держится за неизмеренную строку", () => {
+    // На броске страница истории приходит раньше, чем меряются видимые строки.
+    // Без опоры лента уехала бы на всю страницу; а вставка сверху двигает
+    // оценочную позицию ровно на свою высоту — держаться за неё можно.
+    const { anchors, skippedUnmeasured } = pick(createMetrics(20, false), 1050);
 
-    const { anchors } = pick(metrics, 0);
-
-    expect(anchors).toEqual([]);
+    expect(anchors[0]).toMatchObject({ key: "k11", position: 1100 });
+    expect(skippedUnmeasured).toBeGreaterThan(0);
   });
 
   it("уважает запрет на элемент как якорь", () => {

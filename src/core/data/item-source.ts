@@ -27,8 +27,10 @@ const pickPending = (
   keys: string[],
   appeared: Set<string>,
   { start, added }: IListDataChange,
+  limit: number,
 ): string[] => {
-  if (appeared.size <= PENDING_LIMIT) return [...appeared];
+  if (limit <= 0) return [];
+  if (appeared.size <= limit) return [...appeared];
   if (appeared.size === keys.length) return [];
 
   // Расстояние до ближайшей прежней строки — двумя проходами по правке: все
@@ -51,7 +53,7 @@ const pickPending = (
     .map((value, offset) => ({ key: keys[start + offset]!, distance: value }))
     .filter(({ key }) => appeared.has(key))
     .sort((a, b) => a.distance - b.distance)
-    .slice(0, PENDING_LIMIT)
+    .slice(0, limit)
     .map(({ key }) => key);
 };
 
@@ -91,12 +93,12 @@ const spliceArray = <T>(
 export interface IItemSourceOptions {
   metrics: ListMetrics;
   /**
-   * Нужно ли появившимся в этой правке ждать замера; без него — всегда.
+   * Скольким из появившихся ждать замера; без него — сколько позволяет предел.
    *
    * Ждущую строку приходится смонтировать. Ради правки далеко от экрана это
    * десятки строк, которых никто не увидит, — им хватает среднего.
    */
-  shouldAwaitMeasure?: (change: IListDataChange) => boolean;
+  getAwaitLimit?: (change: IListDataChange) => number;
 }
 
 /**
@@ -115,16 +117,16 @@ export interface IItemSourceOptions {
  */
 export class ItemSource<TItem> {
   private readonly metrics: ListMetrics;
-  private readonly shouldAwaitMeasure: IItemSourceOptions["shouldAwaitMeasure"];
+  private readonly getAwaitLimit: IItemSourceOptions["getAwaitLimit"];
   private keys: string[] = [];
   private types: string[] = [];
   /** Данные и функции прошлого разбора: по ним ищется, что изменилось. */
   private data: readonly TItem[] = [];
   private extractors: IItemSourceExtractors<TItem> | undefined;
 
-  constructor({ metrics, shouldAwaitMeasure }: IItemSourceOptions) {
+  constructor({ metrics, getAwaitLimit }: IItemSourceOptions) {
     this.metrics = metrics;
-    this.shouldAwaitMeasure = shouldAwaitMeasure;
+    this.getAwaitLimit = getAwaitLimit;
   }
 
   /** Разобрать данные и передать раскладке новые ключи, типы и размеры. */
@@ -200,12 +202,13 @@ export class ItemSource<TItem> {
 
     // Появившийся элемент не занимает места, пока его не измерили: иначе на
     // кадр разошлись бы отведённое место и нарисованная высота.
-    if (
-      appeared &&
-      appeared.size > 0 &&
-      (this.shouldAwaitMeasure?.(change) ?? true)
-    ) {
-      for (const key of pickPending(this.keys, appeared, change)) {
+    if (appeared && appeared.size > 0) {
+      const limit = Math.min(
+        PENDING_LIMIT,
+        this.getAwaitLimit?.(change) ?? PENDING_LIMIT,
+      );
+
+      for (const key of pickPending(this.keys, appeared, change, limit)) {
         this.metrics.markPending(key);
       }
     }

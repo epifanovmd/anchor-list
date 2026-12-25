@@ -14,6 +14,14 @@ const ANIMATED_SETTLE_MS = 500;
  */
 const USER_MOVE_EPSILON = 1;
 
+/**
+ * Сколько кадров ждать, пока применится раскладка новых строк.
+ *
+ * Обычно хватает одного: замер приходит вместе с коммитом. Предел нужен на
+ * случай строки, которая не измерится вовсе.
+ */
+const MAX_LAYOUT_WAIT_FRAMES = 5;
+
 /** Настройки автоприлипания к концу списка. */
 export interface IMaintainScrollAtEndOptions {
   store: ListStore;
@@ -21,6 +29,13 @@ export interface IMaintainScrollAtEndOptions {
   /** Прилипание выключено, пока проп не задан. */
   enabled: boolean;
   animated: boolean;
+  /**
+   * Новые строки ещё не измерены или замеры не применены.
+   *
+   * Конец контента в это время — не тот: доезд к нему стал бы первым из двух
+   * движений.
+   */
+  isLayoutPending?: () => boolean;
 }
 
 /**
@@ -35,14 +50,18 @@ export interface IMaintainScrollAtEndOptions {
  * - на этом кадре условие перепроверяется — если пользователь успел отвести
  *   список от конца, прилипание отменяется, чтобы не выдёргивать ленту у него
  *   из-под пальца;
- * - пока идёт одно прилипание, повторные запросы копятся в один отложенный:
- *   пачка сообщений не должна давать пачку конкурирующих скроллов.
+ * - запросы одного кадра сливаются: пачка сообщений не должна давать пачку
+ *   конкурирующих скроллов;
+ * - сообщение посреди доезда перенацеливает его на новый конец. Дождись доезд
+ *   своего завершения — в оживлённом чате лента всё время стояла бы позади.
  */
 export class MaintainScrollAtEnd {
   private options: IMaintainScrollAtEndOptions;
 
   private phase: "idle" | "pending" | "active" = "idle";
-  private queued = false;
+  /** Доезд уже шёл: смещение менял он сам, и по нему жест не узнать. */
+  private following = false;
+  private layoutWaits = 0;
   /** Смещение на момент запроса — по нему видно, тронул ли список пользователь. */
   private offsetAtRequest = 0;
   private scheduledFrame: number | undefined;
@@ -62,6 +81,11 @@ export class MaintainScrollAtEnd {
     return this.phase !== "idle";
   }
 
+  /** Лента прямо сейчас едет к концу; запрос, ещё ждущий кадра, не в счёт. */
+  isTravelling(): boolean {
+    return this.phase === "active" || this.following;
+  }
+
   /**
    * Пользователь взял список в руки — прилипание отменяется.
    *
@@ -71,7 +95,7 @@ export class MaintainScrollAtEnd {
    */
   cancel(): void {
     this.phase = "idle";
-    this.queued = false;
+    this.following = false;
     this.clearScheduled();
   }
 
@@ -92,96 +116,89 @@ export class MaintainScrollAtEnd {
   ): boolean {
     const { enabled } = this.options;
 
-    if (!enabled || !atEnd) {
-      this.queued = false;
+    // Доезд ещё идёт — значит, пользователь у конца, хотя расстояние до него
+    // сейчас и больше порога.
+    if (!enabled || !(atEnd || this.phase !== "idle")) return false;
 
-      return false;
+    if (this.phase !== "pending") {
+      this.following = this.phase === "active";
+      this.phase = "pending";
+      this.layoutWaits = 0;
+      this.offsetAtRequest = this.options.adapter()?.getOffset?.() ?? 0;
+      this.clearScheduled();
+      this.schedule();
     }
-
-    if (this.phase !== "idle") {
-      this.queued = true;
-      logScrollAtEnd({
-        phase: "запрошено",
-        wasAtEnd: atEnd,
-        offset: this.offsetAtRequest,
-        drift: undefined,
-        queued: true,
-      });
-
-      return true;
-    }
-
-    this.queued = false;
-    this.phase = "pending";
-    this.offsetAtRequest = this.options.adapter()?.getOffset?.() ?? 0;
 
     logScrollAtEnd({
       phase: "запрошено",
       wasAtEnd: atEnd,
       offset: this.offsetAtRequest,
       drift: undefined,
-      queued: false,
-    });
-
-    this.scheduledFrame = requestAnimationFrame(() => {
-      this.scheduledFrame = undefined;
-      this.commit();
+      queued: this.following,
     });
 
     return true;
   }
 
+  private schedule(): void {
+    this.scheduledFrame = requestAnimationFrame(() => {
+      this.scheduledFrame = undefined;
+      this.commit();
+    });
+  }
+
   private commit(): void {
-    const { adapter, animated } = this.options;
+    const { adapter, animated, isLayoutPending } = this.options;
+
+    if (isLayoutPending?.() && this.layoutWaits < MAX_LAYOUT_WAIT_FRAMES) {
+      this.layoutWaits++;
+      this.schedule();
+
+      return;
+    }
+
     const offset = adapter()?.getOffset?.() ?? this.offsetAtRequest;
+    const drift = offset - this.offsetAtRequest;
 
     // За кадр пользователь мог увести список от конца — прилипание отменяется.
     // Сравнивается именно смещение, а не флаг «у конца»: тот к этому моменту
     // уже погашен самой добавленной строкой, и по нему «пользователь ушёл» и
-    // «внизу добавилось» неразличимы. Смещение же меняет только пользователь.
-    if (Math.abs(offset - this.offsetAtRequest) > USER_MOVE_EPSILON) {
+    // «внизу добавилось» неразличимы. Смещение же меняет только пользователь —
+    // или прошлый доезд, и тогда о жесте скажет {@link cancel}.
+    if (!this.following && Math.abs(drift) > USER_MOVE_EPSILON) {
       logScrollAtEnd({
         phase: "отменено",
         wasAtEnd: true,
         offset,
-        drift: offset - this.offsetAtRequest,
-        queued: this.queued,
+        drift,
+        queued: false,
       });
       this.phase = "idle";
-      this.queued = false;
+
+      return;
+    }
+
+    logScrollAtEnd({
+      phase: "выполнено",
+      wasAtEnd: true,
+      offset,
+      drift,
+      queued: this.following,
+    });
+    this.following = false;
+    adapter()?.scrollToEnd(animated);
+
+    if (!animated) {
+      this.phase = "idle";
 
       return;
     }
 
     this.phase = "active";
-    logScrollAtEnd({
-      phase: "выполнено",
-      wasAtEnd: true,
-      offset,
-      drift: offset - this.offsetAtRequest,
-      queued: this.queued,
-    });
-    adapter()?.scrollToEnd(animated);
-
-    const settle = () => {
-      if (this.phase !== "active") return;
-
+    this.settleTimeout = setTimeout(() => {
       this.settleTimeout = undefined;
       this.phase = "idle";
-      // Доводка закончилась — дальше отсчёт «тронул ли пользователь» идёт от
-      // нового смещения, а не от того, что было до неё.
-      this.offsetAtRequest = adapter()?.getOffset?.() ?? this.offsetAtRequest;
-
-      // Пока шла доводка, контент мог вырасти ещё: очередь помнит, что
-      // пользователь был у конца, и повторной проверки флага ей не нужно.
-      if (this.queued) this.run(true);
-    };
-
-    if (animated) {
-      this.settleTimeout = setTimeout(settle, ANIMATED_SETTLE_MS);
-    } else {
-      settle();
-    }
+    }, ANIMATED_SETTLE_MS);
   }
 
   /** Снять отложенные переходы при размонтировании списка. */

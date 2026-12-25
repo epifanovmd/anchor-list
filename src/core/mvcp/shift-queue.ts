@@ -10,6 +10,12 @@ const CONFIRM_TIMEOUT_MS = 250;
 const CANDIDATE_EPSILON = 1;
 
 /**
+ * Во сколько раз ожидаемый сдвиг должен превышать ход пальца, чтобы событие
+ * за пределами коридора считалось отправленным до него.
+ */
+const PENDING_DOMINANCE = 8;
+
+/**
  * Очередь применённых, но ещё не подтверждённых сдвигов.
  *
  * Зачем нужна: между записью распорки и правкой `contentOffset` проходит
@@ -29,6 +35,23 @@ export class ShiftQueue {
   /** Смещение до первого неподтверждённого сдвига. */
   private base = 0;
   private timeout: ReturnType<typeof setTimeout> | undefined;
+  /** Подтверждено с прошлого {@link takeConfirmed}. */
+  private confirmed = 0;
+
+  /**
+   * Сколько своего сдвига принесли события с прошлого вопроса.
+   *
+   * Смещение события складывается из движения пользователя и сдвига, который
+   * сделал сам список. Без этой поправки подгрузка истории выглядела бы броском
+   * на тысячи точек за кадр.
+   */
+  takeConfirmed(): number {
+    const { confirmed } = this;
+
+    this.confirmed = 0;
+
+    return confirmed;
+  }
 
   /** Идёт компенсация: пороги кромок в это время проверять нельзя. */
   isSettling(): boolean {
@@ -96,11 +119,21 @@ export class ShiftQueue {
       offset < minCandidate - CANDIDATE_EPSILON ||
       offset > maxCandidate + CANDIDATE_EPSILON
     ) {
+      const pending = this.sum(confirmed, this.queue.length);
+
+      // У самого прежнего места, а сдвиг впереди в разы больше: жест шёл своим
+      // ходом, и до нативного слоя сдвиг ещё не дошёл. Принять такое событие —
+      // откатить раскладку на всю подгруженную страницу.
+      if (Math.abs(pending) > bestDistance * PENDING_DOMINANCE) return true;
+
+      this.confirmed += this.sum(0, confirmed);
       this.clear();
       this.base = offset;
 
       return false;
     }
+
+    this.confirmed += this.sum(0, confirmed);
 
     for (let index = 0; index < confirmed; index++) {
       this.base += this.queue[index]!;
@@ -115,6 +148,14 @@ export class ShiftQueue {
     }
 
     return true;
+  }
+
+  private sum(from: number, to: number): number {
+    let total = 0;
+
+    for (let index = from; index < to; index++) total += this.queue[index]!;
+
+    return total;
   }
 
   /** Снять ожидания и таймер; применённые сдвиги при этом не отменяются. */

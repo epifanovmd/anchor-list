@@ -5,7 +5,8 @@ const ROUNDING_TOLERANCE = 1;
 
 /** Зависимости учёта высоты контента. */
 export interface IContentSizeOptions {
-  metrics: ListMetrics;
+  /** Высота слоя строк: ровно та, что уходит в дерево. */
+  metrics: Pick<ListMetrics, "getTotalSize">;
   /** Идёт ожидание пересчёта раскладки — замер относится к прошлому кадру. */
   isFlushPending: () => boolean;
 }

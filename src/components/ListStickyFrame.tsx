@@ -32,6 +32,13 @@ import {
 /** Геометрия якоря и его содержимое. */
 export interface IAnchorListStickyFrameProps {
   edge: AnchorListStickyEdge;
+  /**
+   * Строка — якорь прямо сейчас.
+   *
+   * Бывший якорь держит рамку ради своего содержимого, но стоит как обычная
+   * строка: без сдвига, без слоя и не прячась под копию.
+   */
+  active: boolean;
   /** Позиция строки в координатах элементов. */
   position: number;
   size: number;
@@ -67,6 +74,7 @@ export interface IAnchorListStickyFrameProps {
 export const ListStickyFrame = memo<IAnchorListStickyFrameProps>(
   ({
     edge,
+    active,
     position,
     size,
     scrollLength,
@@ -93,6 +101,8 @@ export const ListStickyFrame = memo<IAnchorListStickyFrameProps>(
     );
 
     const offset = useDerivedValue(() => {
+      if (!active) return 0;
+
       if (isContainerParked(position)) {
         if (debug.value && debugState.value !== "уведён") {
           debugState.value = "уведён";
@@ -176,6 +186,7 @@ export const ListStickyFrame = memo<IAnchorListStickyFrameProps>(
 
     const pinnedByOverlay = useDerivedValue(() => {
       const hidden =
+        active &&
         hasOverlay &&
         !isContainerParked(position) &&
         (edge === "start"
@@ -236,9 +247,9 @@ export const ListStickyFrame = memo<IAnchorListStickyFrameProps>(
           clipSize: clipped ? size : undefined,
           horizontal,
         }),
-        { zIndex: STICKY_Z_INDEX[edge] },
+        active ? { zIndex: STICKY_Z_INDEX[edge] } : undefined,
       ],
-      [position, size, clipped, edge, horizontal],
+      [position, size, clipped, edge, active, horizontal],
     );
 
     // В режиме `container` трансформом едет вся строка, и её видимость
