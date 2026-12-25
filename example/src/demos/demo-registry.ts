@@ -7,6 +7,7 @@ import { HorizontalRailDemo } from "./HorizontalRailDemo";
 import { HorizontalStickyDemo } from "./HorizontalStickyDemo";
 import { ItemVisibilityDemo } from "./ItemVisibilityDemo";
 import { JumpToMessageDemo } from "./JumpToMessageDemo";
+import { LiveChatDemo } from "./LiveChatDemo";
 import { LiveStateDemo } from "./LiveStateDemo";
 import { PinnedAnchorsDemo } from "./PinnedAnchorsDemo";
 import { RestorePositionDemo } from "./RestorePositionDemo";
@@ -15,6 +16,7 @@ import { ThroughputDemo } from "./ThroughputDemo";
 
 /** Идентификатор стенда; он же ключ маршрута. */
 export type DemoId =
+  | "live-chat"
   | "restore-position"
   | "size-cache"
   | "endless-feed"
@@ -39,6 +41,20 @@ export interface IDemoEntry {
 }
 
 export const DEMOS: IDemoEntry[] = [
+  {
+    id: "live-chat",
+    title: "Живой чат",
+    description:
+      "Мессенджер целиком: живые сообщения, история в обе стороны, даты и аватары у кромок, переход к ответу, панель ввода",
+    covers: [
+      "sticky",
+      "maintainScrollAtEnd",
+      "maintainVisibleContentPosition",
+      "insetEnd",
+      "scrollToKey",
+    ],
+    screen: LiveChatDemo,
+  },
   {
     id: "restore-position",
     title: "Стартовая позиция",

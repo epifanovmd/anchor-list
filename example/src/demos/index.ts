@@ -8,6 +8,7 @@ export * from "./HorizontalRailDemo";
 export * from "./HorizontalStickyDemo";
 export * from "./ItemVisibilityDemo";
 export * from "./JumpToMessageDemo";
+export * from "./LiveChatDemo";
 export * from "./LiveStateDemo";
 export * from "./PinnedAnchorsDemo";
 export * from "./RestorePositionDemo";

@@ -4,6 +4,7 @@ import { Pressable, StyleSheet } from "react-native";
 import type { SharedValue } from "react-native-reanimated";
 import Animated, {
   useAnimatedStyle,
+  withDelay,
   withTiming,
 } from "react-native-reanimated";
 
@@ -13,6 +14,8 @@ const SIZE = 40;
 /** Зазор между кнопкой и верхней кромкой панели ввода. */
 const GAP = 12;
 const FADE_MS = 250;
+/** Новое сообщение на мгновение уводит от конца — пока лента к нему едет. */
+const APPEAR_DELAY_MS = 400;
 
 interface IJumpToEndButtonProps {
   /**
@@ -41,7 +44,9 @@ export const JumpToEndButton: FC<IJumpToEndButtonProps> = memo(
     const { palette } = useTheme();
 
     const containerStyle = useAnimatedStyle(() => ({
-      opacity: withTiming(isAtEnd.value ? 0 : 1, { duration: FADE_MS }),
+      opacity: isAtEnd.value
+        ? withTiming(0, { duration: FADE_MS })
+        : withDelay(APPEAR_DELAY_MS, withTiming(1, { duration: FADE_MS })),
       transform: [{ translateY: -(bottomInset.value + GAP) }],
       // Видимость считается на UI-потоке, поэтому pointerEvents задаётся стилем,
       // а не пропом: React не должен перехватывать тапы скрытой кнопки.
