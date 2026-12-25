@@ -247,6 +247,8 @@ export class ListRuntime<TItem> {
   private readonly resize: ResizeTransition;
   /** Рост принят на подъезде к концу: доехала ли лента, станет ясно в покое. */
   private approachedEnd = false;
+  /** Сдвиг, с которым строки разложены в дереве. */
+  private boundHeldShift = 0;
   /** До этого времени размеры меняет поворот экрана, а не содержимое. */
   private reflowUntil = 0;
   /** Сколько новых строк запаса успевает к кадру; см. {@link BindBudget}. */
@@ -927,8 +929,15 @@ export class ListRuntime<TItem> {
 
   /** Ленту держат или уводят от конца. */
   private isLeavingEnd(): boolean {
+    // Список сам ведёт ленту в другое место. Признак «у конца» в это время ещё
+    // прежний: его обновит событие, а замеры новых строк приходят раньше.
+    const isHeadingAway =
+      this.landing !== undefined ||
+      (this.programmatic.isActive() && !this.programmatic.isTargetingEnd());
+
     return (
       this.touching ||
+      isHeadingAway ||
       (!this.atRest &&
         this.scrollDirection < 0 &&
         !this.programmatic.isActive() &&
@@ -1233,7 +1242,22 @@ export class ListRuntime<TItem> {
       return;
     }
 
-    this.programmatic.toOffset(offset, animated);
+    if (animated) {
+      this.glideTo(
+        // Путь меряется в пределах контента, а команда уходит как просили: где
+        // остановиться за его краем, решает нативный слой.
+        () => {
+          const max = this.store.peek("maxScroll") ?? 0;
+
+          return Math.min(Math.max(0, offset), max);
+        },
+        () => this.programmatic.toOffset(offset, true),
+      );
+
+      return;
+    }
+
+    this.programmatic.toOffset(offset, false);
   }
 
   /** Скролл к концу контента — вместе с подвалом и распорками. */
@@ -1383,9 +1407,11 @@ export class ListRuntime<TItem> {
       resolve: () => {
         const current = resolve();
 
-        return current === undefined
-          ? undefined
-          : (this.getNearOffset(current) ?? current);
+        if (current === undefined || near === undefined) return current;
+
+        // Прежним отступом от цели, а не заново по порогу: после замеров она
+        // могла оказаться ближе него, и переезд попал бы сразу в неё.
+        return this.getTailOffset(current, Math.sign(target - near));
       },
       indices: path,
       isGlide: near === undefined,
@@ -1426,7 +1452,6 @@ export class ListRuntime<TItem> {
   private getNearOffset(target: number): number | undefined {
     const current = this.scroll + this.getContentOrigin();
     const distance = target - current;
-    const tail = this.scrollLength * ANIMATED_TAIL_SCREENS;
 
     if (
       this.scrollLength <= 0 ||
@@ -1435,7 +1460,14 @@ export class ListRuntime<TItem> {
       return undefined;
     }
 
-    return Math.max(0, target - Math.sign(distance) * tail);
+    return this.getTailOffset(target, Math.sign(distance));
+  }
+
+  /** Точка, с которой цель доезжается анимацией. */
+  private getTailOffset(target: number, direction: number): number {
+    const tail = this.scrollLength * ANIMATED_TAIL_SCREENS;
+
+    return Math.max(0, target - direction * tail);
   }
 
   /** Смещение скролла, ставящее элемент в заданное место вьюпорта. */
@@ -1622,6 +1654,9 @@ export class ListRuntime<TItem> {
     this.atRest = false;
     this.scheduleIdleVelocity();
     this.calculateItemsInView();
+    // Событие о прыжке придёт позже замеров новых строк, а они спрашивают, у
+    // конца ли лента. С прежним ответом прилипание увозило её обратно вниз.
+    this.checkThresholds();
   }
 
   private scheduleLandingFrame(): void {
@@ -1636,8 +1671,11 @@ export class ListRuntime<TItem> {
       landing.frames++;
 
       if (landing.landed) {
-        // Продолжение — после того, как мгновенный переезд дошёл до экрана.
-        if (landing.frames < landing.landed + LANDING_MIN_FRAMES) {
+        // Продолжение — после того, как мгновенный переезд дошёл до экрана. Без
+        // переезда хватает кадра: нативный слой узнаёт о замерах следующим.
+        const wait = landing.isGlide ? 1 : LANDING_MIN_FRAMES;
+
+        if (landing.frames < landing.landed + wait) {
           this.scheduleLandingFrame();
 
           return;
@@ -1657,7 +1695,7 @@ export class ListRuntime<TItem> {
       });
 
       if (
-        landing.frames < LANDING_MIN_FRAMES ||
+        landing.frames < (landing.isGlide ? 1 : LANDING_MIN_FRAMES) ||
         (unmeasured && landing.frames < LANDING_MAX_FRAMES) ||
         (this.isNativeAnimating() && landing.frames < LANDING_ANIMATION_FRAMES)
       ) {
@@ -2498,8 +2536,11 @@ export class ListRuntime<TItem> {
       // Кому достанется сдвиг — раскладке или скроллу, — решено уже здесь:
       // строки обязаны разложиться сразу с ним, иначе понадобился бы второй
       // проход.
+      const applied = this.mvcp.peekApplied();
       const predictedHeld =
-        shift !== 0 && this.canHoldShift(held + shift) ? held + shift : held;
+        applied !== 0 && this.canHoldShift(held + applied)
+          ? held + applied
+          : held;
 
       this.restoring = true;
       this.heldShift = predictedHeld;
@@ -2623,6 +2664,14 @@ export class ListRuntime<TItem> {
     if (listPerf.enabled) {
       listPerf.count("bind");
       if (canReuseRequests) listPerf.count("bindCached");
+    }
+
+    // Места в дереве считаются за вычетом сдвига. Сменился он — строки надо
+    // переложить, даже если сами они не менялись: по прежней версии раскладки
+    // привязка сочла бы их уже стоящими на месте.
+    if (this.boundHeldShift !== this.heldShift) {
+      this.boundHeldShift = this.heldShift;
+      this.layoutRevision++;
     }
 
     const limited = this.limitRequests(requests, pending, landing);

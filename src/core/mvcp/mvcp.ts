@@ -42,6 +42,8 @@ export interface IMvcpOptions {
   shiftStep?: number;
 }
 
+const NO_SHIFT = { shift: 0, applied: 0 };
+
 /**
  * Удержание видимой позиции при изменениях выше вьюпорта.
  *
@@ -168,11 +170,25 @@ export class MaintainVisibleContentPosition {
    * промахнуться ровно на величину будущего сдвига.
    */
   peekShift(): number {
-    if (!this.armed) return 0;
+    return this.peek().shift;
+  }
+
+  /**
+   * То же, но сколько из этого придётся сдвигать самим.
+   *
+   * Остальное сделает нативный слой, подтянув смещение к новому концу контента:
+   * раскладке эту часть принимать нельзя, её применили бы дважды.
+   */
+  peekApplied(): number {
+    return this.peek().applied;
+  }
+
+  private peek(): { shift: number; applied: number } {
+    if (!this.armed) return NO_SHIFT;
 
     const resolved = this.resolve();
 
-    if (!resolved) return 0;
+    if (!resolved) return NO_SHIFT;
 
     // Ровно то, что применит {@link restore}, вместе с округлением: разойдись
     // они на долю точки, раскладку пришлось бы считать вторым проходом.
@@ -183,8 +199,8 @@ export class MaintainVisibleContentPosition {
     );
 
     return this.isNegligible(applied)
-      ? settled - scroll
-      : settled + applied - scroll;
+      ? { shift: settled - scroll, applied: 0 }
+      : { shift: settled + applied - scroll, applied };
   }
 
   /** Опора, пережившая изменение, — строка или сам конец контента. */

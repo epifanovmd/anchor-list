@@ -1198,13 +1198,25 @@ describe("ListRuntime — кромки и скролл", () => {
 
   it("не вызывает подгрузку во время программного скролла", () => {
     const onEndReached = jest.fn();
-    const { runtime } = createRuntime(rows(40), { onEndReached });
+    const { runtime, adapter } = createRuntime(rows(40), { onEndReached });
 
+    jest.useFakeTimers();
+    globalThis.requestAnimationFrame = (callback: FrameRequestCallback) =>
+      setTimeout(() => callback(0), 16) as unknown as number;
+
+    // Далёкая цель: сначала мгновенный переезд поближе, потом ход анимацией.
     runtime.scrollToOffset(3300, true);
+    jest.advanceTimersByTime(16 * 4);
+    runtime.setScroll(
+      (adapter.scrollToOffset as jest.Mock).mock.calls[0][0] as number,
+    );
+    jest.advanceTimersByTime(16 * 3);
+    expect(adapter.scrollToOffset).toHaveBeenLastCalledWith(3300, true);
     runtime.setScroll(3300);
 
     // Иначе программный переезд к концу немедленно запускает подгрузку.
     expect(onEndReached).not.toHaveBeenCalled();
+    jest.useRealTimers();
   });
 
   it("не откатывает раскладку к догоняющей очереди scroll-events", () => {
@@ -2496,30 +2508,46 @@ describe("ListRuntime — дальний анимированный перехо
     const REAL = 140;
 
     /** Чат, открытый в середине: ниже экрана ничего ещё не измерено. */
-    const openAt = (index: number) => {
+    const openAt = (
+      index: number,
+      overrides: Partial<IAnchorListRuntimeProps<IRow>> = {},
+      {
+        real = () => REAL,
+        eventDelay = 8,
+      }: { real?: (index: number) => number; eventDelay?: number } = {},
+    ) => {
       const { store, runtime, adapter } = createRuntime(rows(60), {
         getFixedItemSize: undefined,
         drawDistance: 200,
         initialScroll: { type: "index", index },
         maintainVisibleContentPositionData: true,
         maintainVisibleContentPositionSize: true,
+        ...overrides,
       });
       let offset = 0;
+      let reported = 0;
 
       (adapter.getOffset as jest.Mock).mockImplementation(() => offset);
       (adapter.scrollToOffset as jest.Mock).mockImplementation(
         (to: number, animated: boolean) => {
           if (animated) return;
-          offset = to;
-          setTimeout(() => runtime.setScroll(to), 8);
+          offset = Math.min(to, store.peek("maxScroll") ?? to);
+          setTimeout(() => runtime.setScroll(offset), eventDelay);
         },
       );
 
       const run = (frames: number) => {
         for (let i = 0; i < frames; i++) {
-          for (const key of boundKeys(store)) runtime.setItemSize(key, REAL);
+          for (const key of boundKeys(store))
+            runtime.setItemSize(key, real(Number(key.slice(1))));
           nextFrame();
-          runtime.setContentSize(store.peek("totalSize") ?? 0);
+
+          const height = store.peek("totalSize") ?? 0;
+
+          // Только при смене, как на устройстве: лишний замер освежил бы то,
+          // что там остаётся устаревшим.
+          if (height !== reported) runtime.setContentSize(height);
+          reported = height;
         }
       };
       const unmeasured = (from: number) =>
@@ -2576,6 +2604,108 @@ describe("ListRuntime — дальний анимированный перехо
           return index >= 10 && index <= 18;
         }),
       ).toEqual([]);
+    });
+
+    it.each([
+      ["близкого", 8],
+      ["далёкого", 40],
+    ])("до %s начала — тоже, и встаёт в самом верху", (_, start) => {
+      // Без подготовки лента летела через неизмеренное, а замеры по дороге
+      // отодвигали начало: ход кончался, не доехав до него.
+      const list = openAt(start);
+
+      list.runtime.scrollToOffset(0, true);
+      list.run(16);
+
+      const animated = (
+        list.adapter.scrollToOffset as jest.Mock
+      ).mock.calls.filter(call => call[1]);
+
+      expect(animated).toEqual([[0, true]]);
+      expect(
+        ["k0", "k4", "k7", "k8", "k9"].filter(
+          key => !list.runtime.isItemSizeKnown(key),
+        ),
+      ).toEqual([]);
+    });
+
+    const LEAVES: [string, (list: ReturnType<typeof openAt>) => void][] = [
+      ["в начало", list => list.runtime.scrollToOffset(0, true)],
+      [
+        "к далёкой строке",
+        list => list.runtime.scrollToKey({ key: "k9", animated: true }),
+      ],
+      [
+        "к строке рядом",
+        list => list.runtime.scrollToKey({ key: "k48", animated: true }),
+      ],
+      [
+        "к далёкой строке мгновенно",
+        list => list.runtime.scrollToKey({ key: "k9" }),
+      ],
+    ];
+
+    // Событие о прыжке приходит то до замеров новых строк, то после них.
+    it.each(
+      LEAVES.flatMap(([name, go]) =>
+        [4, 12, 20, 36].map(delay => [name, delay, go] as const),
+      ),
+    )(
+      "из конца чата %s, событие через %i мс: прилипание не тянет обратно",
+      (_, eventDelay, go) => {
+        // Замеры строк на новом месте просыпались с прежним признаком «у конца» и
+        // увозили ленту обратно вниз.
+        const list = openAt(
+          59,
+          { maintainScrollAtEnd: true, maintainScrollAtEndAnimated: true },
+          { eventDelay },
+        );
+
+        expect(list.store.peek("isWithinMaintainScrollAtEndThreshold")).toBe(
+          true,
+        );
+        (list.adapter.scrollToEnd as jest.Mock).mockClear();
+        go(list);
+        list.run(24);
+
+        expect(list.adapter.scrollToEnd).not.toHaveBeenCalled();
+      },
+    );
+
+    it("цель, которая после замеров оказалась ближе порога, не телепортируется", () => {
+      // Промежуточная точка пересчитывалась как «цель уже близко» и совпадала с
+      // самой целью: переход мгновенно прыгал вместо плавного хода.
+      const list = openAt(
+        10,
+        {},
+        {
+          real: index => (index > 19 ? 40 : 100),
+        },
+      );
+
+      list.runtime.scrollToKey({ key: "k28", animated: true });
+      list.run(16);
+
+      const { calls } = (list.adapter.scrollToOffset as jest.Mock).mock;
+      const [target, animated] = calls.at(-1) as [number, boolean];
+      const [near] = calls.at(-2) as [number, boolean];
+
+      expect([target, animated]).toEqual([
+        list.runtime.getPositionByKey("k28"),
+        true,
+      ]);
+      expect(target - near).toBeGreaterThan(SCROLL_LENGTH);
+    });
+
+    it("ход начинается через два кадра после просьбы", () => {
+      // Замер пути виден как задержка отклика на кнопку: лишних кадров в нём
+      // быть не должно.
+      const list = openAt(50);
+
+      list.runtime.scrollToEnd(true);
+      list.run(3);
+
+      expect(list.adapter.scrollToEnd).toHaveBeenCalledTimes(1);
     });
 
     it("палец отменяет ход, который ещё не начался", () => {
@@ -4045,6 +4175,21 @@ describe("ListRuntime — плавное изменение размера", () 
     // Инерции до конца не хватило — остаток добирается, когда лента встала.
     stand.wait(40);
     expect(stand.adapter.scrollToEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it("строка над экраном ужалась сразу после прыжка к концу: низ на месте", () => {
+    // Смещение за укоротившимся контентом зажимает нативный слой. Раскладка
+    // принимала этот сдвиг на себя, и все строки оставались ниже на его величину —
+    // последнее сообщение уезжало под панель ввода.
+    const stand = createStand({ resizeDuration: 0 });
+
+    stand.scrollBy(-60);
+    stand.toEnd();
+    stand.runtime.setItemSize("m31", ROW - 50);
+    nextFrame();
+
+    expect(stand.store.peek("heldShift")).toBe(0);
+    expect(stand.topOf("m39") + ROW).toBeCloseTo(SCROLL_LENGTH, 1);
   });
 
   it("сдвиг, отданный у конца, не применяется дважды", async () => {
