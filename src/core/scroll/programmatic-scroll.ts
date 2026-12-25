@@ -6,9 +6,17 @@ const PROGRAMMATIC_SCROLL_SETTLE_MS = 500;
 /** Сколько ждать затишья замеров перед единственной доводкой к концу, мс. */
 const END_CORRECTION_DEBOUNCE_MS = 50;
 
+/** Когда спросить, тронулась ли анимация, и сколько за ней смотреть, мс. */
+const START_CHECK_MS = 100;
+const START_WATCH_MS = 50;
+/** Ближе этого лента уже у цели: ехать нечему, px. */
+const NEAR_TARGET_PX = 2;
+
 /** Зависимости программного скролла. */
 export interface IProgrammaticScrollOptions {
   adapter: ScrollAdapterRef;
+  /** Граница скролла — цель команды «к концу». */
+  getMaxScroll?: () => number;
 }
 
 /**
@@ -41,6 +49,7 @@ export class ProgrammaticScroll {
   private endAnimated = false;
   private settleTimeout: ReturnType<typeof setTimeout> | undefined;
   private endCorrectionTimeout: ReturnType<typeof setTimeout> | undefined;
+  private startTimeout: ReturnType<typeof setTimeout> | undefined;
 
   constructor(options: IProgrammaticScrollOptions) {
     this.options = options;
@@ -96,6 +105,12 @@ export class ProgrammaticScroll {
     });
     adapter.scrollToOffset(offset, animated);
     this.settle(animated);
+    if (animated) {
+      this.watchStart(
+        () => offset,
+        () => adapter.scrollToOffset(offset, true),
+      );
+    }
 
     return true;
   }
@@ -123,6 +138,12 @@ export class ProgrammaticScroll {
     });
     adapter.scrollToEnd(animated);
     this.settle(animated);
+    if (animated) {
+      this.watchStart(
+        () => this.options.getMaxScroll?.(),
+        () => adapter.scrollToEnd(true),
+      );
+    }
 
     return true;
   }
@@ -176,6 +197,52 @@ export class ProgrammaticScroll {
   }
 
   /**
+   * Повторить команду, если анимация не началась.
+   *
+   * Нативный слой может её потерять: Android выполняет команды раньше раскладки
+   * того же кадра, и сдвиг, которым список держит позицию, сбивает анимацию на
+   * первом шаге. Смещение сравнивается с самим собой чуть погодя, а не с началом:
+   * сдвиг тоже его меняет, а анимацией не является.
+   */
+  private watchStart(getTarget: () => number | undefined, repeat: () => void) {
+    this.clearStart();
+    this.startTimeout = setTimeout(() => {
+      const before = this.options.adapter()?.getOffset?.();
+
+      this.startTimeout = setTimeout(() => {
+        this.startTimeout = undefined;
+
+        const now = this.options.adapter()?.getOffset?.();
+        // За краем контента цели нет: нативный слой остановится у края.
+        const max = this.options.getMaxScroll?.() ?? Infinity;
+        const wanted = getTarget();
+        const target =
+          wanted === undefined ? undefined : Math.min(Math.max(0, wanted), max);
+
+        if (
+          before === undefined ||
+          now === undefined ||
+          target === undefined ||
+          Math.abs(now - before) > 0 ||
+          Math.abs(target - now) < NEAR_TARGET_PX
+        ) {
+          return;
+        }
+
+        repeat();
+        this.active = true;
+        this.settle(true);
+      }, START_WATCH_MS);
+    }, START_CHECK_MS);
+  }
+
+  private clearStart(): void {
+    if (this.startTimeout) clearTimeout(this.startTimeout);
+
+    this.startTimeout = undefined;
+  }
+
+  /**
    * Мгновенный скролл к смещению ждёт своего события; цель конца и
    * анимированный переезд живут до таймера — нативный слой не даёт события,
    * которое во всех случаях точно означает их окончание.
@@ -220,6 +287,8 @@ export class ProgrammaticScroll {
   }
 
   private clearEndCorrection(): void {
+    // Новая команда или отмена: прежнюю повторять уже не нужно.
+    this.clearStart();
     if (this.endCorrectionTimeout) clearTimeout(this.endCorrectionTimeout);
 
     this.endCorrectionTimeout = undefined;

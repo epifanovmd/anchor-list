@@ -418,7 +418,10 @@ export class ListRuntime<TItem> {
 
     this.edges = new EdgeThresholds(this.edgeOptions());
     this.maintainAtEnd = new MaintainScrollAtEnd(this.maintainOptions());
-    this.programmatic = new ProgrammaticScroll({ adapter });
+    this.programmatic = new ProgrammaticScroll({
+      adapter,
+      getMaxScroll: () => this.store.peek("maxScroll") ?? 0,
+    });
     this.highlight = new ItemHighlight({
       store,
       getIndexByKey: key => this.metrics.getIndexByKey(key),
@@ -1422,10 +1425,13 @@ export class ListRuntime<TItem> {
   }
 
   /** Строки между двумя смещениями, с запасом отрисовки по краям. */
-  private getPathIndices(from: number, to: number): number[] {
+  private getPathIndices(
+    from: number,
+    to: number,
+    margin = this.props.drawDistance,
+  ): number[] {
     const { metrics } = this;
     const origin = this.getContentOrigin();
-    const margin = this.props.drawDistance;
     const top = Math.min(from, to) - origin - margin;
     const bottom = Math.max(from, to) - origin + this.scrollLength + margin;
     const indices: number[] = [];
@@ -1503,23 +1509,14 @@ export class ListRuntime<TItem> {
     );
   }
 
-  /** Строки, которые будут видны на смещении после перехода. */
+  /**
+   * Строки, которые будут видны на смещении после перехода.
+   *
+   * С запасом: границы считаются по оценкам, и после замеров в экран входят
+   * соседние строки. Не измеренные заранее, они кадр стояли бы не на своём месте.
+   */
   private getLandingIndices(offset: number): number[] {
-    const range = computeVisibleRange({
-      metrics: this.metrics,
-      scroll: offset - this.getContentOrigin(),
-      scrollLength: this.scrollLength,
-      drawDistance: 0,
-      velocity: 0,
-      visibleFirst: true,
-    });
-    const indices: number[] = [];
-
-    for (let i = range.startBuffered; i <= range.endBuffered; i++) {
-      indices.push(i);
-    }
-
-    return indices;
+    return this.getPathIndices(offset, offset, this.props.drawDistance / 2);
   }
 
   /**
@@ -1675,7 +1672,13 @@ export class ListRuntime<TItem> {
         // переезда хватает кадра: нативный слой узнаёт о замерах следующим.
         const wait = landing.isGlide ? 1 : LANDING_MIN_FRAMES;
 
-        if (landing.frames < landing.landed + wait) {
+        // Свой сдвиг ещё в пути — нативный слой сбил бы им начатую анимацию.
+        const isShifting =
+          landing.isGlide &&
+          this.mvcp.isSettling() &&
+          landing.frames < LANDING_MAX_FRAMES;
+
+        if (landing.frames < landing.landed + wait || isShifting) {
           this.scheduleLandingFrame();
 
           return;

@@ -2530,11 +2530,19 @@ describe("ListRuntime — дальний анимированный перехо
       (adapter.getOffset as jest.Mock).mockImplementation(() => offset);
       (adapter.scrollToOffset as jest.Mock).mockImplementation(
         (to: number, animated: boolean) => {
-          if (animated) return;
+          if (animated) {
+            offset = Math.min(to, store.peek("maxScroll") ?? to);
+
+            return;
+          }
           offset = Math.min(to, store.peek("maxScroll") ?? to);
           setTimeout(() => runtime.setScroll(offset), eventDelay);
         },
       );
+
+      (adapter.scrollToEnd as jest.Mock).mockImplementation(() => {
+        offset = store.peek("maxScroll") ?? 0;
+      });
 
       const run = (frames: number) => {
         for (let i = 0; i < frames; i++) {
@@ -2569,10 +2577,15 @@ describe("ListRuntime — дальний анимированный перехо
       const list = openAt(start);
       let left: string[] | undefined;
 
+      const move = (
+        list.adapter.scrollToEnd as jest.Mock
+      ).getMockImplementation();
+
       (list.adapter.scrollToEnd as jest.Mock).mockImplementation(() => {
         const from = list.runtime.getRange().start;
 
         left = list.unmeasured(from);
+        move?.();
       });
       list.runtime.scrollToEnd(true);
       list.run(16);
@@ -2695,6 +2708,29 @@ describe("ListRuntime — дальний анимированный перехо
         true,
       ]);
       expect(target - near).toBeGreaterThan(SCROLL_LENGTH);
+    });
+
+    it("к мгновенному прыжку измерены и строки, вошедшие в экран после замеров", () => {
+      // По оценке на экране пять строк, на деле они ниже, и снизу входит ещё одна.
+      // Неизмеренная, она кадр стояла бы не на своём месте.
+      const list = openAt(5, {}, { real: index => (index > 19 ? 90 : 100) });
+      const move = (
+        list.adapter.scrollToOffset as jest.Mock
+      ).getMockImplementation()!;
+      let unknown: string[] | undefined;
+
+      (list.adapter.scrollToOffset as jest.Mock).mockImplementation(
+        (to: number, animated: boolean) => {
+          unknown ??= Array.from({ length: 6 }, (_, i) => `k${40 + i}`).filter(
+            key => !list.runtime.isItemSizeKnown(key),
+          );
+          move(to, animated);
+        },
+      );
+      list.runtime.scrollToKey({ key: "k40" });
+      list.run(8);
+
+      expect(unknown).toEqual([]);
     });
 
     it("ход начинается через два кадра после просьбы", () => {
