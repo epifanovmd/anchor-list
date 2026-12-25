@@ -3,7 +3,11 @@ import { MaintainScrollAtEnd } from "../maintain-scroll-at-end";
 import type { IScrollAdapter } from "../scroll-adapter";
 
 const createMaintain = (
-  options: { enabled?: boolean; animated?: boolean } = {},
+  options: {
+    enabled?: boolean;
+    animated?: boolean;
+    getExpectedOffset?: () => number;
+  } = {},
 ) => {
   const store = new ListStore();
   /** Смещение скролла; меняется только когда список ведёт пользователь. */
@@ -22,6 +26,7 @@ const createMaintain = (
     adapter: () => adapter,
     enabled: options.enabled ?? true,
     animated: options.animated ?? false,
+    getExpectedOffset: options.getExpectedOffset,
   });
 
   store.set("isWithinMaintainScrollAtEndThreshold", true);
@@ -42,6 +47,38 @@ describe("MaintainScrollAtEnd", () => {
 
   afterEach(() => {
     jest.useRealTimers();
+  });
+
+  it.each([
+    ["ещё в пути", 0],
+    ["применён не весь", 12],
+    ["применён", 20],
+  ])("собственный сдвиг списка доезд не отменяет: %s", (_, applied) => {
+    // Удержание сдвинуло ленту на 20 тем же проходом, что и просьба доехать.
+    // Прими список этот сдвиг за палец — доезд отменял бы сам себя.
+    const { maintain, adapter, drag } = createMaintain({
+      getExpectedOffset: () => 120,
+    });
+
+    drag(100);
+    maintain.run();
+    drag(100 + applied);
+    nextFrame();
+
+    expect(adapter.scrollToEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it("палец поверх собственного сдвига отменяет", () => {
+    const { maintain, adapter, drag } = createMaintain({
+      getExpectedOffset: () => 120,
+    });
+
+    drag(100);
+    maintain.run();
+    drag(60);
+    nextFrame();
+
+    expect(adapter.scrollToEnd).not.toHaveBeenCalled();
   });
 
   it("молчит, пока проп не задан", () => {

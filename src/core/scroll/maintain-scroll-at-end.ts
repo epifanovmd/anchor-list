@@ -36,6 +36,11 @@ export interface IMaintainScrollAtEndOptions {
    * движений.
    */
   isLayoutPending?: () => boolean;
+  /**
+   * Смещение, каким оно станет, когда нативный слой применит уже запрошенные
+   * сдвиги; без него сдвигов не бывает.
+   */
+  getExpectedOffset?: () => number;
 }
 
 /**
@@ -64,6 +69,8 @@ export class MaintainScrollAtEnd {
   private layoutWaits = 0;
   /** Смещение на момент запроса — по нему видно, тронул ли список пользователь. */
   private offsetAtRequest = 0;
+  /** Сдвиг самого списка, который к запросу ещё не применён. */
+  private ownShift = 0;
   private scheduledFrame: number | undefined;
   private settleTimeout: ReturnType<typeof setTimeout> | undefined;
 
@@ -125,6 +132,9 @@ export class MaintainScrollAtEnd {
       this.phase = "pending";
       this.layoutWaits = 0;
       this.offsetAtRequest = this.options.adapter()?.getOffset?.() ?? 0;
+      this.ownShift =
+        (this.options.getExpectedOffset?.() ?? this.offsetAtRequest) -
+        this.offsetAtRequest;
       this.clearScheduled();
       this.schedule();
     }
@@ -165,7 +175,13 @@ export class MaintainScrollAtEnd {
     // уже погашен самой добавленной строкой, и по нему «пользователь ушёл» и
     // «внизу добавилось» неразличимы. Смещение же меняет только пользователь —
     // или прошлый доезд, и тогда о жесте скажет {@link cancel}.
-    if (!this.following && Math.abs(drift) > USER_MOVE_EPSILON) {
+    // Свой сдвиг тоже меняет смещение: сколько его успело примениться за кадр,
+    // неизвестно, поэтому годится всё от нуля до него целиком.
+    const isMoved =
+      drift < Math.min(0, this.ownShift) - USER_MOVE_EPSILON ||
+      drift > Math.max(0, this.ownShift) + USER_MOVE_EPSILON;
+
+    if (!this.following && isMoved) {
       logScrollAtEnd({
         phase: "отменено",
         wasAtEnd: true,

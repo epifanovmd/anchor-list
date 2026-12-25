@@ -4069,6 +4069,22 @@ describe("ListRuntime — плавное изменение размера", () 
     expect(stand.topOf("m39") + ROW).toBeCloseTo(SCROLL_LENGTH, 1);
   });
 
+  it("дробный остаток собственного сдвига — не движение прочь от конца", async () => {
+    // Событие о своём сдвиге приходит с округлением — на Android до физического
+    // пикселя. Разница читалась как «ленту уводят», и рост у конца оставался без
+    // удержания.
+    const stand = createStand();
+
+    await stand.resize("m39", ROW + 20.2);
+    stand.scrollBy(-0.38);
+    await stand.resize("m39", ROW + 40.4);
+
+    // Точка — это сам остаток и округление сдвига; без удержания было бы 20.
+    expect(
+      Math.abs(stand.topOf("m39") + ROW + 40.4 - SCROLL_LENGTH),
+    ).toBeLessThan(1);
+  });
+
   it("палец у самого конца рост не перехватывает", async () => {
     const stand = createStand();
 

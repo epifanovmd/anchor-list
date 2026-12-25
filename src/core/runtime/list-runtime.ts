@@ -196,6 +196,12 @@ const ANIMATED_TAIL_SCREENS = 1.5;
 const LANDING_MIN_FRAMES = 2;
 /** Сколько после смены размеров вьюпорта строки переверстываются, мс. */
 const REFLOW_MS = 400;
+/**
+ * Меньший сдвиг между событиями — шум округления, а не движение, px.
+ *
+ * Больше физического пикселя: до него округляет смещение Android.
+ */
+const MIN_DIRECTION_PX = 1;
 const NO_INDICES: number[] = [];
 /** Дольше стольких кадров переход не ждёт замеров своих строк. */
 const LANDING_MAX_FRAMES = 6;
@@ -1017,7 +1023,12 @@ export class ListRuntime<TItem> {
     //
     // Берётся сырой `contentOffset`, а не координаты элементов: он не зависит
     // от того, измерилась ли уже шапка, и на её замере не даёт скачка.
-    this.scrollDirection = Math.sign(offset - (previousEvent ?? offset));
+    // Доли точки направления не дают: событие о собственном сдвиге приходит с
+    // округлением, и по остатку выходило бы, что ленту уводят от конца.
+    const moved = offset - (previousEvent ?? offset);
+
+    this.scrollDirection =
+      Math.abs(moved) < MIN_DIRECTION_PX ? 0 : Math.sign(moved);
     this.scroll = scroll;
     this.nativeOffset = fresh;
 
@@ -2381,6 +2392,7 @@ export class ListRuntime<TItem> {
       adapter: () => this.adapter,
       enabled: this.props.maintainScrollAtEnd,
       animated: this.props.maintainScrollAtEndAnimated,
+      getExpectedOffset: () => this.scroll + this.getContentOrigin(),
       isLayoutPending: () =>
         this.scheduler.isPending() ||
         this.metrics.getPendingIndices().length > 0,
