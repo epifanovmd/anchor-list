@@ -68,8 +68,11 @@ describe("getAxisSlotStyle", () => {
     expect(vertical.width).toBeUndefined();
     expect(horizontal.width).toBe(36);
     expect(horizontal.height).toBeUndefined();
-    expect(vertical.overflow).toBe("hidden");
-    expect(horizontal.overflow).toBe("hidden");
+    // Не `hidden`: тот ограничивает длиной слота и содержимое, и длинный текст
+    // за кадром мерился обрезанным — строка добирала высоту за три-четыре
+    // замера, по паре строк текста за раз.
+    expect(vertical.overflow).toBe("scroll");
+    expect(horizontal.overflow).toBe("scroll");
   });
 
   it("ось скролла — главная ось раскладки слота", () => {
