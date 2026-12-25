@@ -3,6 +3,9 @@ import type { ListMetrics } from "../../model";
 /** Насколько замер может быть ниже суммы элементов из-за округления, pt. */
 const ROUNDING_TOLERANCE = 1;
 
+/** Сколько последних раскладок помнить: замер отстаёт на кадр-другой. */
+const PUBLISHED_HISTORY = 6;
+
 /** Зависимости учёта высоты контента. */
 export interface IContentSizeOptions {
   /** Высота слоя строк: ровно та, что уходит в дерево. */
@@ -32,6 +35,9 @@ export class ContentSize {
   /** Замер, пришедший посреди отложенного пересчёта; см. {@link applyDeferred}. */
   private deferred: number | undefined;
 
+  /** Высоты слоя строк, недавно ушедшие в дерево. */
+  private published: number[] = [];
+
   constructor(options: IContentSizeOptions) {
     this.options = options;
   }
@@ -46,6 +52,14 @@ export class ContentSize {
    * от раскладки.
    */
   setMeasured(height: number): void {
+    // Замер одной из недавних раскладок с тем же отступом: нового в нём нет.
+    // Сверенный с текущей суммой, он приписал бы отступу разницу раскладок.
+    if (this.isEcho(height)) {
+      this.deferred = undefined;
+
+      return;
+    }
+
     if (this.options.isFlushPending()) {
       this.deferred = height;
 
@@ -62,6 +76,23 @@ export class ContentSize {
 
     this.padding = Math.max(0, padding);
     this.measured = true;
+  }
+
+  /** Высота слоя строк ушла в дерево: замер, пришедший следом, — о ней. */
+  onPublished(size: number): void {
+    if (this.published[this.published.length - 1] === size) return;
+
+    this.published.push(size);
+    if (this.published.length > PUBLISHED_HISTORY) this.published.shift();
+  }
+
+  private isEcho(height: number): boolean {
+    return (
+      this.measured &&
+      this.published.some(
+        size => Math.abs(height - size - this.padding) <= ROUNDING_TOLERANCE,
+      )
+    );
   }
 
   /**

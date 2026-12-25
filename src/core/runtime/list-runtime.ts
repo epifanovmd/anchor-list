@@ -194,6 +194,10 @@ const LANDING_MIN_FRAMES = 2;
 const NO_INDICES: number[] = [];
 /** Дольше стольких кадров переход не ждёт замеров своих строк. */
 const LANDING_MAX_FRAMES = 6;
+/** Сколько после подмены данных переход считается её частью, мс. */
+const LOST_SCREEN_MS = 50;
+/** Дольше стольких кадров переход не ждёт чужой анимации. */
+const LANDING_ANIMATION_FRAMES = 30;
 /** Сколько после перехода строка цели держится на месте при замерах выше, мс. */
 const LANDED_HOLD_MS = 600;
 /** На сколько каждый замер над целью продлевает удержание, мс. */
@@ -341,6 +345,9 @@ export class ListRuntime<TItem> {
   /** Нативное смещение из последнего события — у начала сдвиг не держится. */
   private nativeOffset = 0;
   private settleOffset: number | undefined;
+  /** До этого момента переход считается открытием другого места. */
+  private lostScreenUntil = 0;
+  private revealFrame: number | undefined;
   private settleTimer: ReturnType<typeof setTimeout> | undefined;
   private requestRevision = 0;
   /**
@@ -373,6 +380,7 @@ export class ListRuntime<TItem> {
     this.metrics = new ListMetrics({
       estimatedItemSize: props.estimatedItemSize,
       sizeCache: props.sizeCache,
+      pixelRatio: props.pixelRatio,
     });
 
     const adapter = () => this.adapter;
@@ -407,6 +415,7 @@ export class ListRuntime<TItem> {
       getContentSize: () => this.contentSize.get() - this.getContentOrigin(),
       shouldRestorePosition: index => this.canAnchorAt(index),
       absorb: applied => this.absorbShift(applied),
+      shiftStep: props.shiftStep,
     });
 
     this.sticky = new StickyAnchors({ metrics: this.metrics });
@@ -795,7 +804,12 @@ export class ListRuntime<TItem> {
       this.mvcp.capture("данные");
     }
 
-    if (sourceChanged) this.items.apply(props.data, props);
+    if (sourceChanged) {
+      const visible = this.getVisibleKeys();
+
+      this.items.apply(props.data, props);
+      this.watchLostScreen(visible);
+    }
 
     // Строго после данных: индексы прилипания адресуют именно их. Применить
     // новые индексы к прежним строкам — значит на мгновение назвать прилипающими
@@ -906,7 +920,13 @@ export class ListRuntime<TItem> {
       this.landing = undefined;
     }
 
-    if (this.scroll === scroll) return;
+    if (this.scroll === scroll) {
+      // Прыжок приехал туда, где раскладка его уже ждёт; кромки проверяются
+      // здесь — до события подгрузка была закрыта самим переездом.
+      if (ownMove) this.checkThresholds();
+
+      return;
+    }
 
     const startedAt = listPerf.enabled ? perfNow() : 0;
     const travelled = Math.abs(scroll - this.scroll);
@@ -1117,6 +1137,13 @@ export class ListRuntime<TItem> {
   scrollToOffset(offset: number, animated = false): void {
     this.cancelLanding();
     this.releaseLanded();
+
+    if (!animated && this.isNativeAnimating()) {
+      this.startLanding({ resolve: () => offset, indices: NO_INDICES });
+
+      return;
+    }
+
     this.programmatic.toOffset(offset, animated);
   }
 
@@ -1131,12 +1158,16 @@ export class ListRuntime<TItem> {
     if (near === undefined) {
       const indices = animated ? [] : this.getLandingIndices(maxScroll);
 
-      if (indices.some(index => !this.isBuffered(index))) {
+      if (
+        indices.some(index => !this.isBuffered(index)) ||
+        (!animated && this.isNativeAnimating())
+      ) {
         this.startLanding({
           resolve: () => this.store.peek("maxScroll"),
           indices,
           go: () => this.programmatic.toEnd(false),
         });
+        this.concealLostScreen();
       } else {
         this.programmatic.toEnd(animated);
       }
@@ -1229,9 +1260,15 @@ export class ListRuntime<TItem> {
     } else {
       const indices = animated ? [] : this.getLandingIndices(offset);
 
-      if (key !== undefined && indices.some(i => !this.isBuffered(i))) {
+      if (
+        key !== undefined &&
+        (indices.some(i => !this.isBuffered(i)) ||
+          Date.now() < this.lostScreenUntil ||
+          (!animated && this.isNativeAnimating()))
+      ) {
         this.releaseLanded();
         this.startLanding({ resolve: resolveTarget, indices, hold: true });
+        this.concealLostScreen();
       } else {
         this.scrollToOffset(offset, animated);
       }
@@ -1343,6 +1380,111 @@ export class ListRuntime<TItem> {
     this.scheduleLandingFrame();
   }
 
+  private getVisibleKeys(): string[] {
+    const keys: string[] = [];
+
+    for (let i = this.range.start; i <= this.range.end; i++) {
+      const key = this.items.getKey(i);
+
+      if (key !== undefined) keys.push(key);
+    }
+
+    return keys;
+  }
+
+  /**
+   * Заметить, что от экрана не осталось ни одной строки.
+   *
+   * Признак живёт пару кадров: переход, о котором просят вместе с подменой, —
+   * «открой другое место», и показывать до него нечего. Позже на экране уже
+   * новые строки, и прятать их — самому устроить вспышку.
+   */
+  private watchLostScreen(visible: string[]): void {
+    if (
+      visible.length === 0 ||
+      this.store.peek("readyToRender") !== true ||
+      visible.some(key => this.metrics.getIndexByKey(key) !== undefined)
+    ) {
+      return;
+    }
+
+    this.lostScreenUntil = Date.now() + LOST_SCREEN_MS;
+  }
+
+  /** Спрятать содержимое до конца перехода, если показывать нечего. */
+  private concealLostScreen(): void {
+    if (Date.now() >= this.lostScreenUntil) return;
+
+    this.store.set("concealed", true);
+  }
+
+  private reveal(): void {
+    this.lostScreenUntil = 0;
+    if (this.revealFrame !== undefined) cancelAnimationFrame(this.revealFrame);
+    this.revealFrame = undefined;
+    if (this.store.peek("concealed")) this.store.set("concealed", false);
+  }
+
+  /**
+   * Показать содержимое, когда прыжок дошёл до экрана.
+   *
+   * Кадром позже самого прыжка: прилипшие копии считаются на UI-потоке и о
+   * новой раскладке узнают следующим кадром. И не раньше, чем применены замеры:
+   * показанное тут же переложилось бы на глазах.
+   */
+  private revealAfterLanding(): void {
+    if (!this.store.peek("concealed")) return;
+
+    let left = LANDING_MIN_FRAMES + 1;
+    let budget = LANDING_MAX_FRAMES;
+    const wait = () => {
+      this.revealFrame = requestAnimationFrame(() => {
+        budget--;
+        if (!this.scheduler.isPending() || budget <= 0) left--;
+        if (left > 0) wait();
+        else this.reveal();
+      });
+    };
+
+    wait();
+  }
+
+  /** Нативный слой ещё ведёт свою анимацию: мгновенный скролл она перебьёт. */
+  private isNativeAnimating(): boolean {
+    return this.adapter?.isAnimating?.() ?? false;
+  }
+
+  /**
+   * Перенести раскладку на место прыжка вместе с командой.
+   *
+   * Событие скролла придёт кадром позже, а замеры новых строк — раньше него.
+   * Останься раскладка на старом месте, опорой для них стала бы строка оттуда, и
+   * цель уехала бы на чужую разницу. Заодно запас вокруг цели начинает
+   * набираться на кадр раньше.
+   */
+  private landAt(offset: number): void {
+    const max = this.store.peek("maxScroll") ?? 0;
+    const landed = Math.min(Math.max(0, offset), max);
+
+    // Видимые строки держатся до события: команда и новая раскладка доходят до
+    // экрана в разных кадрах, и отбери у них контейнеры сейчас — в кадре между
+    // ними на прежнем экране были бы дыры.
+    if (this.landing) {
+      const leaving: number[] = [];
+
+      for (let i = this.range.start; i <= this.range.end; i++) leaving.push(i);
+      this.landing.indices = [...this.landing.indices, ...leaving];
+    }
+
+    this.scroll = landed - this.getContentOrigin();
+    this.nativeOffset = landed;
+    this.scrollDirection = 0;
+    this.velocity.reset();
+    this.atRest = false;
+    this.scheduleIdleVelocity();
+    this.calculateItemsInView();
+  }
+
   private scheduleLandingFrame(): void {
     const landing = this.landing;
 
@@ -1377,12 +1519,16 @@ export class ListRuntime<TItem> {
 
       if (
         landing.frames < LANDING_MIN_FRAMES ||
-        (unmeasured && landing.frames < LANDING_MAX_FRAMES)
+        (unmeasured && landing.frames < LANDING_MAX_FRAMES) ||
+        (this.isNativeAnimating() && landing.frames < LANDING_ANIMATION_FRAMES)
       ) {
         this.scheduleLandingFrame();
 
         return;
       }
+
+      // Накопленные замеры — до прыжка: опора под них снята на старом месте.
+      this.scheduler.flush();
 
       const offset = landing.resolve();
 
@@ -1396,6 +1542,8 @@ export class ListRuntime<TItem> {
       // значит размонтировать то, на что скролл вот-вот приедет.
       if (landing.go) landing.go();
       else this.programmatic.toOffset(offset, false);
+      this.landAt(offset);
+      this.revealAfterLanding();
 
       if (landing.hold) this.holdLanded();
 
@@ -1470,6 +1618,8 @@ export class ListRuntime<TItem> {
   /** Забыть отложенный переход; строки цели уходят со следующим проходом. */
   private cancelLanding(): void {
     if (!this.landing) return;
+
+    this.reveal();
     if (this.landing.frame !== undefined) {
       cancelAnimationFrame(this.landing.frame);
     }
@@ -1720,6 +1870,7 @@ export class ListRuntime<TItem> {
 
     if (listPerf.enabled || layoutDebug.enabled) this.reportBlankSpace("after");
     this.store.set("totalSize", this.getLayerSize());
+    this.contentSize.onPublished(this.getLayerSize());
     this.store.set("heldShift", this.heldShift);
     this.publishVisibleRange();
     this.publishGeometry();
@@ -1765,6 +1916,7 @@ export class ListRuntime<TItem> {
     this.initialScroll.dispose();
     this.programmatic.dispose();
     this.cancelLanding();
+    this.reveal();
     this.releaseLanded();
     this.highlight.dispose();
   }

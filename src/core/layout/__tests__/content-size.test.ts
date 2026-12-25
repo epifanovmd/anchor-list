@@ -113,4 +113,34 @@ describe("ContentSize", () => {
 
     expect(contentSize.hasMeasured()).toBe(false);
   });
+
+  it("опоздавший замер прошлой раскладки отступ не меняет", () => {
+    // Сообщение у конца чата: строка измерилась, а нативный слой прислал высоту
+    // ещё без неё. Сверенный с новой суммой, замер съедал отступ на высоту
+    // строки — и лента, доехав до «конца», вставала на столько же выше.
+    const { metrics, contentSize, state } = createContentSize();
+
+    contentSize.onPublished(1000);
+    contentSize.setMeasured(1140);
+
+    state.flushPending = true;
+    metrics.setFixedSize("k0", 148);
+    contentSize.setMeasured(1140);
+    state.flushPending = false;
+    contentSize.onPublished(1048);
+    contentSize.applyDeferred();
+
+    expect(contentSize.get()).toBe(1188);
+  });
+
+  it("сменившийся отступ по-прежнему принимается", () => {
+    const { contentSize } = createContentSize();
+
+    contentSize.onPublished(1000);
+    contentSize.setMeasured(1140);
+    // Подвал вырос: высоты, посчитанной с прежним отступом, такой не было.
+    contentSize.setMeasured(1200);
+
+    expect(contentSize.get()).toBe(1200);
+  });
 });

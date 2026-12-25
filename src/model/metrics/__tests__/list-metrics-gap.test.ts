@@ -45,3 +45,26 @@ describe("ListMetrics — зазоры", () => {
     expect(metrics.getPosition(1)).toBe(120);
   });
 });
+
+describe("ListMetrics — пиксельная сетка", () => {
+  const RATIO = 2.625;
+
+  it("оценки и зазоры встают на целые пиксели", () => {
+    // Дробная позиция округляется при каждом сдвиге по-своему: вставка сверху
+    // двигала бы видимые строки на пиксель-другой то вверх, то вниз.
+    const metrics = new ListMetrics({
+      estimatedItemSize: 72,
+      pixelRatio: RATIO,
+    });
+
+    metrics.setItems(["a", "b", "c", "d"], ["", "", "", ""], [0, 2, 8, 2]);
+    metrics.setMeasuredSize("a", 100 / RATIO);
+    metrics.setMeasuredSize("b", 133 / RATIO);
+
+    for (const index of [1, 2, 3]) {
+      const pixels = metrics.getPosition(index) * RATIO;
+
+      expect(pixels).toBeCloseTo(Math.round(pixels), 6);
+    }
+  });
+});

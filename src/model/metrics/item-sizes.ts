@@ -15,7 +15,18 @@ export interface IItemSizesOptions {
    * списком над теми же данными, известна этому с первого кадра.
    */
   sizeCache?: AnchorListSizeCache;
+  /** Физических пикселей в точке: оценка встаёт на сетку экрана. */
+  pixelRatio?: number;
 }
+
+/** Ближайшее значение, которое экран рисует без дробного пикселя. */
+export const snapToPixel = (
+  value: number,
+  pixelRatio: number | undefined,
+): number =>
+  pixelRatio === undefined
+    ? value
+    : Math.round(value * pixelRatio) / pixelRatio;
 
 /** Что хранилищу измерений нужно уметь: `Map` и кэш подходят одинаково. */
 interface IMeasuredSizes {
@@ -77,8 +88,11 @@ export class ItemSizes {
 
   private readonly estimatedItemSize: number;
 
-  constructor({ estimatedItemSize, sizeCache }: IItemSizesOptions) {
-    this.estimatedItemSize = estimatedItemSize;
+  private readonly pixelRatio: number | undefined;
+
+  constructor({ estimatedItemSize, sizeCache, pixelRatio }: IItemSizesOptions) {
+    this.pixelRatio = pixelRatio;
+    this.estimatedItemSize = snapToPixel(estimatedItemSize, pixelRatio);
     this.measured = sizeCache ?? new Map<string, number>();
   }
 
@@ -228,8 +242,10 @@ export class ItemSizes {
     // разницу.
     if (average === undefined) return this.estimatedItemSize;
 
-    this.estimates.set(key, average);
+    const snapped = snapToPixel(average, this.pixelRatio);
 
-    return average;
+    this.estimates.set(key, snapped);
+
+    return snapped;
   }
 }

@@ -38,6 +38,8 @@ export interface IMvcpOptions {
    * @returns false — принять нельзя, сдвигается сам ScrollView.
    */
   absorb?: (applied: number) => boolean;
+  /** Шаг нативного сдвига; см. {@link IShiftInput.step}. */
+  shiftStep?: number;
 }
 
 /**
@@ -175,7 +177,7 @@ export class MaintainVisibleContentPosition {
       resolved.position - resolved.anchor.position,
     );
 
-    return Math.abs(applied) < MIN_SHIFT
+    return this.isNegligible(applied)
       ? settled - scroll
       : settled + applied - scroll;
   }
@@ -193,6 +195,11 @@ export class MaintainVisibleContentPosition {
     };
   }
 
+  /** Меньше шага — сдвигать нечего; половина шага — запас на шум дробей. */
+  private isNegligible(applied: number): boolean {
+    return Math.abs(applied) < (this.options.shiftStep ?? MIN_SHIFT) / 2;
+  }
+
   private solve(scroll: number, moved: number): IShiftSolution {
     return solveShift({
       scroll,
@@ -200,6 +207,7 @@ export class MaintainVisibleContentPosition {
       residual: this.residual,
       contentSize: this.options.getContentSize(),
       scrollLength: this.options.getScrollLength(),
+      step: this.options.shiftStep,
     });
   }
 
@@ -286,7 +294,7 @@ export class MaintainVisibleContentPosition {
       listPerf.sample("mvcpLostPx", Math.abs(solution.lost));
     }
 
-    if (Math.abs(solution.applied) < MIN_SHIFT) {
+    if (this.isNegligible(solution.applied)) {
       this.reportMiss(anchor, position, scroll, solution.settled);
       this.reportShift(reason, anchor, candidate, moved, 0, solution.lost);
 

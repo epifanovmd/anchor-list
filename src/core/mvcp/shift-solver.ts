@@ -18,6 +18,14 @@ export interface IShiftInput {
   /** Полная высота контента ScrollView, включая шапку, подвал и распорки. */
   contentSize: number;
   scrollLength: number;
+  /**
+   * Шаг, которым нативный слой умеет сдвигать; по умолчанию — точка.
+   *
+   * iOS отбрасывает сдвиг меньше половины точки, и целая точка там — верный шаг.
+   * Android считает в физических пикселях: точка для него груба, и на экране с
+   * плотностью 2.6 лента вздрагивала бы на пару пикселей при каждой вставке.
+   */
+  step?: number;
 }
 
 /** Разобранный по частям сдвиг: что уйдёт в нативный слой, что потеряно. */
@@ -30,7 +38,7 @@ export interface IShiftSolution {
   settled: number;
   /** Куда нужно прийти. */
   target: number;
-  /** Целый сдвиг, который уйдёт в нативный слой. */
+  /** Сдвиг, который уйдёт в нативный слой: целое число шагов. */
   applied: number;
   /** Остаток меньше точки, переносимый на следующий проход. */
   residual: number;
@@ -65,13 +73,14 @@ export const solveShift = ({
   residual,
   contentSize,
   scrollLength,
+  step = MIN_SHIFT,
 }: IShiftInput): IShiftSolution => {
   const wanted = moved + residual;
   const maxScroll = Math.max(0, contentSize - scrollLength);
   const settled = Math.min(scroll, maxScroll);
   const target = Math.min(Math.max(0, scroll + wanted), maxScroll);
   const exact = target - settled;
-  const applied = Math.round(exact);
+  const applied = Math.round(exact / step) * step;
   const clamped = target !== scroll + wanted;
 
   return {

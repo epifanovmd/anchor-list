@@ -31,6 +31,13 @@ export interface IAnchorListSignals {
    * экрана. Ненулевой только в движении; см. `ListRuntime.absorbShift`.
    */
   heldShift: number;
+  /**
+   * Содержимое скрыто на время перехода.
+   *
+   * Только после подмены данных целиком: от прежнего экрана ничего не осталось,
+   * а цель ещё не встала на место.
+   */
+  concealed: boolean;
   /** Высота подвала списка. */
   footerSize: number;
   /** Распорка у конца, поднимающая якорный элемент к верхней кромке. */
@@ -172,6 +179,7 @@ export const INITIAL_SIGNALS: Partial<AnchorListSignalMap> = {
   headerSize: 0,
   contentOrigin: 0,
   heldShift: 0,
+  concealed: false,
   footerSize: 0,
   anchoredEndSpaceSize: 0,
   numContainers: 0,

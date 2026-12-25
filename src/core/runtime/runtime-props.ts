@@ -46,6 +46,8 @@ export interface IAnchorListRuntimeProps<TItem> {
    * сетку экрана. Читается при создании ядра.
    */
   pixelRatio?: number;
+  /** Шаг, которым нативный слой сдвигает скролл, в точках; без него — точка. */
+  shiftStep?: number;
   recycleItems?: boolean;
   itemsAreEqual?: (prev: TItem, next: TItem, index: number) => boolean;
 

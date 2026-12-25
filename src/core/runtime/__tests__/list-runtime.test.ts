@@ -2654,7 +2654,11 @@ describe("ListRuntime — чат, растущий с двух сторон", ()
    * Стенд с «нативным» слоем: скролл сдвигается компенсацией, смонтированные
    * строки меряются своей настоящей высотой — как это делают ячейки.
    */
-  const createChat = (offset: number, drawDistance = 250) => {
+  const createChat = (
+    offset: number,
+    drawDistance = 250,
+    device: Partial<IAnchorListRuntimeProps<IRow>> = {},
+  ) => {
     let from = 1000;
     let to = 1400;
     const message = (seq: number): IRow => ({ id: `m${seq}`, size: 0 });
@@ -2667,6 +2671,7 @@ describe("ListRuntime — чат, растущий с двух сторон", ()
       gap: 8,
       maintainVisibleContentPositionData: true,
       maintainVisibleContentPositionSize: true,
+      ...device,
     };
     const { store, runtime, adapter } = createRuntime(data, overrides);
 
@@ -2703,7 +2708,14 @@ describe("ListRuntime — чат, растущий с двух сторон", ()
 
     const measure = () => {
       for (const key of boundKeys(store)) {
-        runtime.setItemSize(key, heightOf(key));
+        const ratio = device.pixelRatio;
+        const height = heightOf(key);
+
+        // Нативный замер всегда кратен физическому пикселю.
+        runtime.setItemSize(
+          key,
+          ratio ? Math.round(height * ratio) / ratio : height,
+        );
       }
     };
     const settle = () => {
@@ -2786,6 +2798,25 @@ describe("ListRuntime — чат, растущий с двух сторон", ()
         nextFrame();
       }
       chat.settle();
+    }
+  });
+
+  it("на экране с дробной плотностью вставка не сдвигает ни на пиксель", () => {
+    const ratio = 2.625;
+    const chat = createChat(Math.round(20000 * ratio) / ratio, 250, {
+      gap: 2,
+      pixelRatio: ratio,
+      shiftStep: 1 / ratio,
+    });
+    const pixels = (key: string) => Math.round(chat.topOf(key) * ratio);
+
+    for (let page = 0; page < 5; page++) {
+      const before = chat.screen().map(({ key }) => ({ key, at: pixels(key) }));
+
+      chat.grow(23, 17);
+      for (const { key, at } of before) expect(pixels(key)).toBe(at);
+      chat.settle();
+      for (const { key, at } of before) expect(pixels(key)).toBe(at);
     }
   });
 
@@ -3189,5 +3220,160 @@ describe("ListRuntime — живые сообщения у конца", () => {
     chat.wait(60);
 
     expect(chat.native.offset).toBe(held);
+  });
+});
+
+describe("ListRuntime — мгновенный переход", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    globalThis.requestAnimationFrame = (callback: FrameRequestCallback) =>
+      setTimeout(() => callback(0), 16) as unknown as number;
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  const measuredProps = {
+    getFixedItemSize: undefined,
+    maintainVisibleContentPositionData: true,
+    maintainVisibleContentPositionSize: true,
+  };
+
+  it("замеры между командой и событием скролла цель не уводят", () => {
+    // Команда ушла, событие ещё в пути, а строки новой точки уже меряются.
+    // Опора, снятая по старому месту, сдвигала бы новое на чужую величину.
+    const { runtime, adapter } = createRuntime(rows(1000), measuredProps);
+    let native = 0;
+
+    (adapter.getOffset as jest.Mock).mockImplementation(() => native);
+    (adapter.scrollToOffset as jest.Mock).mockImplementation((to: number) => {
+      native = to;
+    });
+    for (let i = 0; i < 8; i++) runtime.setItemSize(`k${i}`, ITEM_SIZE);
+    jest.advanceTimersByTime(2000);
+
+    runtime.scrollToKey({ key: "k500", viewPosition: 0 });
+    for (let frame = 0; frame < 10 && native === 0; frame++) nextFrame();
+    expect(native).toBeGreaterThan(0);
+
+    // Строки у прежнего места уточнились ровно в этот промежуток.
+    runtime.setItemSize("k3", ITEM_SIZE + 90);
+    runtime.setScroll(native);
+    rest();
+
+    const top = runtime.getPositionByKey("k500")! - runtime.getScroll();
+
+    expect(Math.abs(top)).toBeLessThanOrEqual(1);
+  });
+
+  it("прежний экран цел, пока скролл не доехал", () => {
+    // Команда и новая раскладка доходят до экрана в разных кадрах: забери
+    // контейнеры у видимых строк сразу — в кадре между ними на экране дыры.
+    const { store, runtime, adapter } = createRuntime(rows(1000));
+
+    jest.advanceTimersByTime(2000);
+    runtime.scrollToKey({ key: "k500", viewPosition: 0 });
+    for (let frame = 0; frame < 6; frame++) nextFrame();
+
+    expect(adapter.scrollToOffset).toHaveBeenCalled();
+    expect(boundKeys(store)).toEqual(
+      expect.arrayContaining(["k0", "k1", "k2", "k3", "k4", "k500", "k504"]),
+    );
+
+    runtime.setScroll(50000);
+    rest();
+
+    expect(boundKeys(store)).not.toContain("k0");
+  });
+
+  describe("после подмены данных целиком", () => {
+    const open = () => {
+      const created = createRuntime(rows(400));
+
+      jest.advanceTimersByTime(2000);
+
+      return created;
+    };
+
+    it("чужие строки до прыжка не показываются", () => {
+      // От прежнего экрана ничего не осталось, а новая цель ещё не измерена:
+      // на прежнем смещении лежат случайные строки, и показать их — вспышка.
+      const { store, runtime, adapter } = open();
+
+      runtime.setProps(createProps(rows(400, "other")));
+      runtime.scrollToKey({ key: "other200" });
+      expect(store.peek("concealed")).toBe(true);
+
+      for (let frame = 0; frame < 6; frame++) nextFrame();
+      runtime.setScroll(20000);
+      for (let frame = 0; frame < 4; frame++) nextFrame();
+
+      expect(adapter.scrollToOffset).toHaveBeenCalledTimes(1);
+      expect(store.peek("concealed")).toBe(false);
+    });
+
+    it("показывает и тогда, когда переход отменён жестом", () => {
+      const { store, runtime } = open();
+
+      runtime.setProps(createProps(rows(400, "other")));
+      runtime.scrollToKey({ key: "other200" });
+      runtime.onGestureBegin();
+
+      expect(store.peek("concealed")).toBe(false);
+    });
+
+    it("не прячет, когда на экране хоть что-то осталось", () => {
+      const { store, runtime } = open();
+
+      runtime.setProps(createProps([...rows(3), ...rows(400, "other")]));
+      runtime.scrollToKey({ key: "other200" });
+
+      expect(store.peek("concealed")).toBeFalsy();
+    });
+
+    it("не прячет, если переход попросили позже подмены", () => {
+      const { store, runtime } = open();
+
+      runtime.setProps(createProps(rows(400, "other")));
+      jest.advanceTimersByTime(200);
+      runtime.scrollToKey({ key: "other200" });
+
+      expect(store.peek("concealed")).toBeFalsy();
+    });
+  });
+
+  it("ждёт, пока закончится своя анимация: Android её не отменяет", () => {
+    // Мгновенный скролл поверх идущей анимации она же и перебивает: лента
+    // уезжала туда, куда ехала, — в конец, мимо цели перехода.
+    const { runtime, adapter } = createRuntime(rows(1000), measuredProps);
+    let animating = true;
+
+    adapter.isAnimating = () => animating;
+    jest.advanceTimersByTime(2000);
+    runtime.scrollToKey({ key: "k500" });
+    for (let frame = 0; frame < 12; frame++) nextFrame();
+
+    expect(adapter.scrollToOffset).not.toHaveBeenCalled();
+
+    animating = false;
+    nextFrame();
+    nextFrame();
+
+    expect(adapter.scrollToOffset).toHaveBeenCalledTimes(1);
+  });
+
+  it("жест отменяет переход, ждущий анимацию", () => {
+    const { runtime, adapter } = createRuntime(rows(1000), measuredProps);
+
+    adapter.isAnimating = () => true;
+    jest.advanceTimersByTime(2000);
+    runtime.scrollToKey({ key: "k500" });
+    nextFrame();
+    runtime.onGestureBegin();
+    adapter.isAnimating = () => false;
+    for (let frame = 0; frame < 12; frame++) nextFrame();
+
+    expect(adapter.scrollToOffset).not.toHaveBeenCalled();
   });
 });

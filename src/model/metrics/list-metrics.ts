@@ -1,4 +1,4 @@
-import { ItemSizes } from "./item-sizes";
+import { ItemSizes, snapToPixel } from "./item-sizes";
 import type { IListDataChange } from "./key-index";
 import { KeyIndex } from "./key-index";
 import { PrefixPositions } from "./prefix-positions";
@@ -9,6 +9,13 @@ export interface IAnchorListMetricsOptions {
   estimatedItemSize: number;
   /** Кэш измерений, переживающий список; см. {@link AnchorListSizeCache}. */
   sizeCache?: AnchorListSizeCache;
+  /**
+   * Физических пикселей в точке: оценки и зазоры встают на сетку экрана.
+   *
+   * Измеренные размеры уже на ней. Оставь дробными остальные — позиции строк
+   * попадали бы между пикселями и при каждом сдвиге округлялись по-новому.
+   */
+  pixelRatio?: number;
 }
 
 /** Расхождение с посчитанным размером меньше этого — шум сложения дробных. */
@@ -52,8 +59,15 @@ export class ListMetrics {
    */
   private gaps: ListGaps = 0;
 
-  constructor({ estimatedItemSize, sizeCache }: IAnchorListMetricsOptions) {
-    this.sizes = new ItemSizes({ estimatedItemSize, sizeCache });
+  private readonly pixelRatio: number | undefined;
+
+  constructor({
+    estimatedItemSize,
+    sizeCache,
+    pixelRatio,
+  }: IAnchorListMetricsOptions) {
+    this.pixelRatio = pixelRatio;
+    this.sizes = new ItemSizes({ estimatedItemSize, sizeCache, pixelRatio });
     this.positions = new PrefixPositions({
       getCount: () => this.index.getCount(),
       getSize: index => this.resolveSize(index),
@@ -81,7 +95,7 @@ export class ListMetrics {
     const oldCount = this.index.getCount();
     const keysDivergedAt = this.index.setItems(keys, types, change);
 
-    this.gaps = gaps;
+    this.gaps = this.snapGaps(gaps);
 
     if (change) {
       const { start, removed, added } = this.includeGapChange(
@@ -108,6 +122,16 @@ export class ListMetrics {
     this.positions.markDirty(divergedAt);
 
     return divergedAt;
+  }
+
+  private snapGaps(gaps: ListGaps): ListGaps {
+    const { pixelRatio } = this;
+
+    if (pixelRatio === undefined) return gaps;
+
+    return typeof gaps === "number"
+      ? snapToPixel(gaps, pixelRatio)
+      : gaps.map(gap => snapToPixel(gap, pixelRatio));
   }
 
   /**

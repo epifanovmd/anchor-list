@@ -16,7 +16,12 @@ interface IAnchorListContainersProps {
   alignOffset: SharedValue<number>;
 }
 
-const SIGNALS = ["numContainers", "totalSize", "readyToRender"] as const;
+const SIGNALS = [
+  "numContainers",
+  "totalSize",
+  "readyToRender",
+  "concealed",
+] as const;
 
 /**
  * Слой контейнеров.
@@ -24,6 +29,7 @@ const SIGNALS = ["numContainers", "totalSize", "readyToRender"] as const;
  * Задаёт длину контента вдоль оси по суммарному размеру элементов — контейнеры
  * внутри позиционированы абсолютно и на неё не влияют. До первого готового
  * кадра слой прозрачен: иначе виден скачок с оценочных размеров на измеренные.
+ * То же — на время перехода после подмены данных целиком.
  *
  * Короткий контент прижимает к концу трансформ, а не отступ в раскладке: длина
  * контента от него не меняется, поэтому список остаётся непрокручиваемым, пока
@@ -32,8 +38,12 @@ const SIGNALS = ["numContainers", "totalSize", "readyToRender"] as const;
  */
 export const ListContainers = memo<IAnchorListContainersProps>(
   ({ renderItem, extraData, ItemSeparatorComponent, alignOffset }) => {
-    const [numContainers = 0, totalSize = 0, readyToRender = false] =
-      useListSignals(SIGNALS);
+    const [
+      numContainers = 0,
+      totalSize = 0,
+      readyToRender = false,
+      concealed = false,
+    ] = useListSignals(SIGNALS);
     const horizontal = useListHorizontal();
 
     const containers = useMemo(() => {
@@ -47,9 +57,9 @@ export const ListContainers = memo<IAnchorListContainersProps>(
     const style = useMemo(
       () => [
         getAxisLengthStyle(totalSize, horizontal),
-        { opacity: readyToRender ? 1 : 0 },
+        { opacity: readyToRender && !concealed ? 1 : 0 },
       ],
-      [totalSize, readyToRender, horizontal],
+      [totalSize, readyToRender, concealed, horizontal],
     );
 
     const alignStyle = useAnimatedStyle(() => ({

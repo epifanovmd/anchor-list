@@ -1,6 +1,7 @@
 import React, { memo, ReactNode, useMemo } from "react";
 import { StyleSheet, View } from "react-native";
 
+import { useListSignal } from "../hooks";
 import { useListSticky } from "../model";
 import type { IAnchorListRenderItemProps } from "../types";
 import { ListStickyPin } from "./ListStickyPin";
@@ -29,6 +30,8 @@ export interface IAnchorListStickyOverlayProps {
 export const ListStickyOverlay = memo<IAnchorListStickyOverlayProps>(
   ({ renderItem, extraData }) => {
     const configs = useListSticky();
+    // Копии исчезают вместе со строками: дата над пустым местом — от чужих.
+    const concealed = useListSignal("concealed") ?? false;
     const pinned = useMemo(
       () =>
         configs.filter(
@@ -40,7 +43,10 @@ export const ListStickyOverlay = memo<IAnchorListStickyOverlayProps>(
     if (pinned.length === 0) return null;
 
     return (
-      <View style={StyleSheet.absoluteFill} pointerEvents={"none"}>
+      <View
+        style={[StyleSheet.absoluteFill, concealed && styles.concealed]}
+        pointerEvents={"none"}
+      >
         {pinned.map(config => (
           <ListStickyPin
             key={config.edge}
@@ -55,3 +61,5 @@ export const ListStickyOverlay = memo<IAnchorListStickyOverlayProps>(
 );
 
 ListStickyOverlay.displayName = "ListStickyOverlay";
+
+const styles = StyleSheet.create({ concealed: { opacity: 0 } });

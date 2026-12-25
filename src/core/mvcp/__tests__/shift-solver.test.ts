@@ -142,3 +142,23 @@ describe("solveShift — границы контента", () => {
     expect(solution.applied).toBe(-100);
   });
 });
+
+describe("solveShift — шаг в физический пиксель", () => {
+  // Pixel: 1 dp = 2.625 пикселя. Целая точка здесь — два с половиной пикселя, и
+  // округление до неё видно глазом: лента вздрагивает на каждой подгрузке.
+  const STEP = 1 / 2.625;
+
+  it("доводит сдвиг до пикселя, а не до точки", () => {
+    const { applied, residual } = solve({ moved: 100 * STEP, step: STEP });
+
+    expect(applied / STEP).toBeCloseTo(100, 9);
+    expect(residual).toBeCloseTo(0, 9);
+  });
+
+  it("копит долю пикселя", () => {
+    const { applied, residual } = solve({ moved: 10.4 * STEP, step: STEP });
+
+    expect(applied / STEP).toBeCloseTo(10, 9);
+    expect(residual / STEP).toBeCloseTo(0.4, 9);
+  });
+});

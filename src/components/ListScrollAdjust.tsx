@@ -1,23 +1,16 @@
-import React, { memo, useMemo } from "react";
+import React, {
+  memo,
+  useCallback,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import { StyleSheet, View } from "react-native";
 
 import { useListSignal } from "../hooks";
-import { useListHorizontal } from "../model";
+import { useListHorizontal, useListStore } from "../model";
 import { getAxisAnchorStyle } from "./axis";
-
-/**
- * Смещение, на которое отодвинута распорка.
- *
- * Нативное удержание позиции выбирает первого ребёнка контента, чей дальний
- * край лежит за текущим смещением скролла. Распорка обязана попадать под это
- * условие при любом смещении, поэтому её позиция вынесена далеко за пределы
- * контента — вдоль той же оси, вдоль которой считает нативный слой.
- *
- * Значение подобрано под точность float32, в котором Yoga хранит раскладку: до
- * 2^24 целые числа представимы точно, поэтому смещение сохраняется без потерь,
- * пока компенсация остаётся целой и не переваливает за миллионы точек.
- */
-const ADJUST_BIAS = 10000000;
+import { getAdjustBias } from "./scroll-adjust-bias";
 
 /**
  * Якорь компенсации позиции.
@@ -32,17 +25,32 @@ const ADJUST_BIAS = 10000000;
 export const ListScrollAdjust = memo(() => {
   const adjust = useListSignal("scrollAdjust") ?? 0;
   const horizontal = useListHorizontal();
-  // Дробная часть до нативного слоя не доходит: iOS отбрасывает смещение кадра
-  // меньше половины точки, Android считает кадр в целых пикселях.
+  const store = useListStore();
+  const largest = useRef(0);
+  const bias = useSyncExternalStore(
+    useCallback(
+      (onChange: () => void) => store.listen("contentSize", onChange),
+      [store],
+    ),
+    () => {
+      // Только вперёд: вернись распорка ближе, когда контент укоротился, —
+      // нативный слой принял бы это за сдвиг.
+      largest.current = Math.max(
+        largest.current,
+        getAdjustBias(store.peek("contentSize") ?? 0),
+      );
+
+      return largest.current;
+    },
+  );
   const style = useMemo(
-    () => [
-      styles.anchor,
-      getAxisAnchorStyle(Math.round(adjust) + ADJUST_BIAS, horizontal),
-    ],
-    [adjust, horizontal],
+    () => [styles.anchor, getAxisAnchorStyle(adjust + bias, horizontal)],
+    [adjust, bias, horizontal],
   );
 
-  return <View style={style} pointerEvents={"none"} />;
+  // Новое смещение — новый узел: переставленный прежний нативный слой счёл бы
+  // уехавшей опорой и сдвинул бы скролл на миллионы точек.
+  return <View key={bias} style={style} pointerEvents={"none"} />;
 });
 
 ListScrollAdjust.displayName = "ListScrollAdjust";

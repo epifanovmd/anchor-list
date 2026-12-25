@@ -56,7 +56,9 @@ import { ListContainers } from "./ListContainers";
 import { ListInsetEndSpace } from "./ListInsetEndSpace";
 import { ListScrollAdjust } from "./ListScrollAdjust";
 import { ListStickyOverlay } from "./ListStickyOverlay";
+import { createScrollAnimationClock } from "./scroll-animation-clock";
 import { getScrollIndicatorInsets } from "./scroll-indicator";
+import { getEndTarget } from "./scroll-to-end";
 import { omitManagedScrollViewProps } from "./scroll-view-props";
 import { withEdgeInset } from "./sticky-placement";
 
@@ -242,6 +244,7 @@ const AnchorListInner = <TItem,>(
       new ListRuntime<TItem>(store, {
         ...runtimeProps,
         pixelRatio: PixelRatio.get(),
+        shiftStep: Platform.OS === "android" ? 1 / PixelRatio.get() : undefined,
       }),
   );
 
@@ -253,12 +256,34 @@ const AnchorListInner = <TItem,>(
   });
 
   useEffect(() => {
+    const clock = createScrollAnimationClock(Platform.OS);
+
     runtime.setAdapter({
-      scrollToEnd: animated => scrollRef.current?.scrollToEnd({ animated }),
-      scrollToOffset: (offset, animated) =>
+      isAnimating: clock.isAnimating,
+      scrollToEnd: animated => {
+        clock.onCommand(animated);
+
+        const target = getEndTarget({
+          platform: Platform.OS,
+          animated,
+          maxScroll: store.peek("maxScroll") ?? 0,
+        });
+
+        if (target === undefined) scrollRef.current?.scrollToEnd({ animated });
+        else {
+          scrollRef.current?.scrollTo(
+            horizontal
+              ? { x: target, animated: true }
+              : { y: target, animated: true },
+          );
+        }
+      },
+      scrollToOffset: (offset, animated) => {
+        clock.onCommand(animated);
         scrollRef.current?.scrollTo(
           horizontal ? { x: offset, animated } : { y: offset, animated },
-        ),
+        );
+      },
       // Резинка у начала — не позиция: расчёт видит кромку, а не перелёт.
       getOffset: () => Math.max(0, scrollOffset.value),
     });
@@ -267,7 +292,7 @@ const AnchorListInner = <TItem,>(
       runtime.setAdapter(undefined);
       runtime.dispose();
     };
-  }, [runtime, scrollRef, scrollOffset, horizontal]);
+  }, [runtime, store, scrollRef, scrollOffset, horizontal]);
 
   useImperativeHandle(
     ref,
