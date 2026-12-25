@@ -72,10 +72,14 @@ const createContext = (store: ListStore): IAnchorListContextValue => ({
   stickyPinned: {
     start: sharedValue(-1),
     end: sharedValue(-1),
+    startVisible: sharedValue(false),
+    endVisible: sharedValue(false),
     startMotion: sharedValue({ shift: 0, hidden: 0 }),
     endMotion: sharedValue({ shift: 0, hidden: 0 }),
   },
   horizontal: false,
+  stickyScroll: sharedValue(0),
+  expectedShift: sharedValue({ from: -1, delta: 0 }),
   layout: {
     scrollLength: sharedValue(500),
     contentOrigin: sharedValue(0),

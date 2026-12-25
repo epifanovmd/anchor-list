@@ -19,9 +19,9 @@ import { useListSignal } from "../hooks";
 import {
   ListItemFrameProvider,
   useListHorizontal,
-  useListScrollOffset,
   useListSticky,
   useListStickyPinned,
+  useListStickyScroll,
 } from "../model";
 import type { AnchorListStickyEdge } from "../types";
 import { getAxisSlotStyle, getAxisTranslate } from "./axis";
@@ -89,7 +89,7 @@ export const ListStickyFrame = memo<IAnchorListStickyFrameProps>(
     resize,
     children,
   }) => {
-    const scrollOffset = useListScrollOffset();
+    const scrollOffset = useListStickyScroll();
     const horizontal = useListHorizontal();
     // Позиция строки приходит из раскладки, смещение скролла — нативное:
     // расходятся они на высоту шапки, и переводит одно в другое эта величина.
@@ -236,6 +236,9 @@ export const ListStickyFrame = memo<IAnchorListStickyFrameProps>(
         (edge === "start"
           ? pinnedIndices.start.value
           : pinnedIndices.end.value) === itemIndex &&
+        (edge === "start"
+          ? pinnedIndices.startVisible.value
+          : pinnedIndices.endVisible.value) &&
         isPinnedAtEdge({
           edge,
           position: position + motion.value.shift,

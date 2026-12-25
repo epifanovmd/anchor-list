@@ -20,10 +20,16 @@ import Animated, {
   useAnimatedProps,
   useAnimatedRef,
   useAnimatedStyle,
+  useDerivedValue,
   useSharedValue,
 } from "react-native-reanimated";
 
-import { createRuntimeProps, ListRuntime } from "../core";
+import {
+  createRuntimeProps,
+  getExpectedScroll,
+  ListRuntime,
+  NO_EXPECTED_SHIFT,
+} from "../core";
 import {
   useBlankProbe,
   useEdgeSharedValues,
@@ -161,6 +167,10 @@ const AnchorListInner = <TItem,>(
   const innerScrollRef = useAnimatedRef<Animated.ScrollView>();
   const scrollRef = refScrollView ?? innerScrollRef;
   const scrollOffset = useSharedValue(0);
+  const expectedShift = useSharedValue(NO_EXPECTED_SHIFT);
+  const stickyScroll = useDerivedValue(() =>
+    getExpectedScroll(scrollOffset.value, expectedShift.value),
+  );
   const edgeContentSize = useSharedValue(0);
   const edgeScrollLength = useSharedValue(0);
   const edgeEndSpace = useSharedValue(0);
@@ -179,6 +189,8 @@ const AnchorListInner = <TItem,>(
   // Якоря, которые слой прилипших копий уже нарисовал: -1 — копии нет.
   const pinnedStartIndex = useSharedValue(-1);
   const pinnedEndIndex = useSharedValue(-1);
+  const pinnedStartVisible = useSharedValue(false);
+  const pinnedEndVisible = useSharedValue(false);
   // Остаток плавного хода у тех же якорей: копия обязана знать, что строка под
   // ней нарисована ещё не на своём итоговом месте.
   const startMotion = useSharedValue(AT_REST);
@@ -343,10 +355,19 @@ const AnchorListInner = <TItem,>(
     () => ({
       start: pinnedStartIndex,
       end: pinnedEndIndex,
+      startVisible: pinnedStartVisible,
+      endVisible: pinnedEndVisible,
       startMotion,
       endMotion,
     }),
-    [pinnedStartIndex, pinnedEndIndex, startMotion, endMotion],
+    [
+      pinnedStartIndex,
+      pinnedEndIndex,
+      pinnedStartVisible,
+      pinnedEndVisible,
+      startMotion,
+      endMotion,
+    ],
   );
 
   const contextValue = useMemo(
@@ -354,6 +375,8 @@ const AnchorListInner = <TItem,>(
       store,
       runtime,
       scrollOffset,
+      stickyScroll,
+      expectedShift,
       layout: layoutValues,
       sticky: stickyConfigs,
       stickyPinned,
@@ -363,6 +386,8 @@ const AnchorListInner = <TItem,>(
       store,
       runtime,
       scrollOffset,
+      stickyScroll,
+      expectedShift,
       layoutValues,
       stickyConfigs,
       stickyPinned,

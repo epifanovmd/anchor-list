@@ -99,6 +99,15 @@ export const getStickyOffset = ({
 };
 
 /**
+ * Насколько якорь обязан зайти за кромку, чтобы считаться прилипшим, px.
+ *
+ * У конца ленты низ последнего сообщения стоит ровно на кромке, и без допуска
+ * ответ менялся бы от долей пикселя: место строки округлено до сетки экрана, а
+ * смещение приходит от нативного слоя своим.
+ */
+const PINNED_EPSILON = 0.5;
+
+/**
  * Стоит ли якорь у кромки, не выталкиваемый следующим.
  *
  * Worklet: считается на UI-потоке рядом со смещением.
@@ -132,14 +141,14 @@ export const isPinnedAtEdge = ({
   if (edge === "start") {
     const edgePosition = viewportTop + edgeOffset;
 
-    if (edgePosition <= position) return false;
+    if (edgePosition <= position + PINNED_EPSILON) return false;
 
     return limit === undefined || edgePosition <= limit;
   }
 
   const viewportBottom = viewportTop + scrollLength - edgeOffset;
 
-  if (viewportBottom >= position + size) return false;
+  if (viewportBottom >= position + size - PINNED_EPSILON) return false;
 
   return limit === undefined || viewportBottom > limit + stickySize;
 };

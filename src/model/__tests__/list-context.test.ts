@@ -38,9 +38,16 @@ const createValue = (): IAnchorListContextValue => ({
     alignOffset: { value: 0 } as SharedValue<number>,
   },
   horizontal: false,
+  stickyScroll: { value: 0 } as SharedValue<number>,
+  expectedShift: { value: { from: -1, delta: 0 } } as SharedValue<{
+    from: number;
+    delta: number;
+  }>,
   stickyPinned: {
     start: { value: -1 } as SharedValue<number>,
     end: { value: -1 } as SharedValue<number>,
+    startVisible: { value: false } as SharedValue<boolean>,
+    endVisible: { value: false } as SharedValue<boolean>,
     startMotion: { value: { shift: 0, hidden: 0 } } as SharedValue<{
       shift: number;
       hidden: number;

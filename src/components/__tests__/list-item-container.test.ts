@@ -45,6 +45,8 @@ const setup = () => {
       shouldRecycleItems: () => true,
     },
     scrollOffset: { value: 0 },
+    stickyScroll: { value: 0 },
+    expectedShift: { value: { from: -1, delta: 0 } },
     layout: {},
     sticky: [{ edge: "end", indices: [0], mode: "offset", size: 36 }],
     stickyPinned: { start: { value: -1 }, end: { value: -1 } },

@@ -1,5 +1,6 @@
 import React, { memo, useEffect, useMemo } from "react";
 import Animated, {
+  useAnimatedReaction,
   useAnimatedStyle,
   useDerivedValue,
   useSharedValue,
@@ -18,8 +19,8 @@ import {
   ListItemKeyProvider,
   POSITION_OUT_OF_VIEW,
   useListHorizontal,
-  useListScrollOffset,
   useListStickyPinned,
+  useListStickyScroll,
 } from "../model";
 import type { IAnchorListStickyConfig } from "../types";
 import { getAxisPinStyle, getAxisTranslate } from "./axis";
@@ -39,7 +40,7 @@ interface IAnchorListStickyPinProps extends IAnchorListStickyOverlayProps {
  */
 export const ListStickyPin = memo<IAnchorListStickyPinProps>(
   ({ config, renderItem, extraData }) => {
-    const scrollOffset = useListScrollOffset();
+    const scrollOffset = useListStickyScroll();
     const pinnedIndices = useListStickyPinned();
     const horizontal = useListHorizontal();
 
@@ -66,9 +67,9 @@ export const ListStickyPin = memo<IAnchorListStickyPinProps>(
     /** Последняя напечатанная видимость копии в слое. */
     const debugVisible = useSharedValue("");
 
-    const style = useAnimatedStyle(() => {
+    const visible = useDerivedValue(() => {
       const shift = edgeOffset?.value ?? 0;
-      const visible =
+      const isPinned =
         geometry !== undefined &&
         isPinnedAtEdge({
           edge,
@@ -87,7 +88,7 @@ export const ListStickyPin = memo<IAnchorListStickyPinProps>(
 
       if (debug.value) {
         const values = formatDebugValues({
-          visible,
+          visible: isPinned,
           shift: edge === "start" ? shift : -shift,
           scroll: scrollOffset.value,
           position: geometry?.position,
@@ -106,8 +107,26 @@ export const ListStickyPin = memo<IAnchorListStickyPinProps>(
         }
       }
 
+      return isPinned;
+    });
+
+    useAnimatedReaction(
+      () => visible.value,
+      isVisible => {
+        const target =
+          edge === "start"
+            ? pinnedIndices.startVisible
+            : pinnedIndices.endVisible;
+
+        target.value = isVisible;
+      },
+    );
+
+    const style = useAnimatedStyle(() => {
+      const shift = edgeOffset?.value ?? 0;
+
       return {
-        opacity: visible ? 1 : 0,
+        opacity: visible.value ? 1 : 0,
         // Отступ уводит копию внутрь вьюпорта, и с конечной кромки — в
         // обратную сторону: от начала контента у начальной, к началу у конечной.
         transform: getAxisTranslate(

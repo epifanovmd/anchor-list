@@ -1,16 +1,26 @@
 import React, {
   memo,
   useCallback,
+  useLayoutEffect,
   useMemo,
   useRef,
   useSyncExternalStore,
 } from "react";
 import { StyleSheet, View } from "react-native";
 
+import { NO_EXPECTED_SHIFT } from "../core";
 import { useListSignal } from "../hooks";
-import { useListHorizontal, useListStore } from "../model";
+import {
+  useListExpectedShift,
+  useListHorizontal,
+  useListScrollOffset,
+  useListStore,
+} from "../model";
 import { getAxisAnchorStyle } from "./axis";
 import { getAdjustBias } from "./scroll-adjust-bias";
+
+/** Сколько ждать, пока нативный слой применит сдвиг, мс. */
+const EXPECTED_SHIFT_MS = 100;
 
 /**
  * Якорь компенсации позиции.
@@ -47,6 +57,29 @@ export const ListScrollAdjust = memo(() => {
     () => [styles.anchor, getAxisAnchorStyle(adjust + bias, horizontal)],
     [adjust, bias, horizontal],
   );
+
+  const expectedShift = useListExpectedShift();
+  const scrollOffset = useListScrollOffset();
+  const requested = useRef(adjust);
+
+  // Вместе с местами строк, одним коммитом: по ним прилипание считается сразу, а
+  // скролл сдвинется, только когда нативный слой этот коммит применит.
+  useLayoutEffect(() => {
+    const delta = adjust - requested.current;
+
+    if (delta === 0) return;
+
+    requested.current = adjust;
+    expectedShift.value = { from: scrollOffset.value, delta };
+
+    // Нативный слой мог сдвинуть и меньше — у края контента, — и вечно ждать
+    // остатка нельзя.
+    const timer = setTimeout(() => {
+      expectedShift.value = NO_EXPECTED_SHIFT;
+    }, EXPECTED_SHIFT_MS);
+
+    return () => clearTimeout(timer);
+  }, [adjust, expectedShift, scrollOffset]);
 
   // Новое смещение — новый узел: переставленный прежний нативный слой счёл бы
   // уехавшей опорой и сдвинул бы скролл на миллионы точек.

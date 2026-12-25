@@ -5,6 +5,13 @@ import type { SharedValue } from "react-native-reanimated";
 import type { IAnchorListStickyConfig } from "../types";
 import type { ListStore } from "./list-store";
 
+/** Сдвиг скролла в пути; см. `getExpectedScroll`. */
+export interface IExpectedShift {
+  /** Смещение в момент просьбы. */
+  from: number;
+  delta: number;
+}
+
 /** Расчётное ядро, доступное дереву списка. Тип элемента здесь не важен. */
 export interface IAnchorListRuntimeHandle {
   /** Элемент данных по индексу; undefined — индекс вне данных. */
@@ -64,6 +71,14 @@ export interface IAnchorListContextValue {
   runtime: IAnchorListRuntimeHandle;
   /** Смещение скролла на UI-потоке — прилипание считается из него. */
   scrollOffset: SharedValue<number>;
+  /**
+   * То же смещение вместе со сдвигом, который ещё не применён нативным слоем.
+   *
+   * По нему считается прилипание: места строк к этому времени уже новые.
+   */
+  stickyScroll: SharedValue<number>;
+  /** Сдвиг, о котором нативный слой уже попросили. */
+  expectedShift: SharedValue<IExpectedShift>;
   /** Геометрия списка на UI-потоке; см. {@link IAnchorListLayoutValues}. */
   layout: IAnchorListLayoutValues;
   /** Наборы прилипающих элементов, объявленные списком. */
@@ -92,6 +107,14 @@ export interface IAnchorListContextValue {
 export interface IAnchorListStickyPinnedIndices {
   start: SharedValue<number>;
   end: SharedValue<number>;
+  /**
+   * Копия в слое видна прямо сейчас.
+   *
+   * Строка прячет своё только по этому признаку: реши оба сами — и на
+   * расхождении в долю пикселя или в кадр не нарисовал бы никто.
+   */
+  startVisible: SharedValue<boolean>;
+  endVisible: SharedValue<boolean>;
   /** Незаконченный плавный ход строки-якоря, по кромкам. */
   startMotion: SharedValue<IAnchorListStickyMotion>;
   endMotion: SharedValue<IAnchorListStickyMotion>;
@@ -132,14 +155,34 @@ export const ListContextProvider = ({
     store,
     runtime,
     scrollOffset,
+    stickyScroll,
+    expectedShift,
     layout,
     sticky,
     stickyPinned,
     horizontal,
   } = value;
   const stable = useMemo(
-    () => ({ store, runtime, scrollOffset, layout, stickyPinned, horizontal }),
-    [store, runtime, scrollOffset, layout, stickyPinned, horizontal],
+    () => ({
+      store,
+      runtime,
+      scrollOffset,
+      stickyScroll,
+      expectedShift,
+      layout,
+      stickyPinned,
+      horizontal,
+    }),
+    [
+      store,
+      runtime,
+      scrollOffset,
+      stickyScroll,
+      expectedShift,
+      layout,
+      stickyPinned,
+      horizontal,
+    ],
   );
 
   return createElement(
@@ -169,6 +212,14 @@ export const useListRuntime = (): IAnchorListRuntimeHandle =>
 /** Смещение скролла на UI-потоке. */
 export const useListScrollOffset = (): SharedValue<number> =>
   useListContext().scrollOffset;
+
+/** Смещение для прилипания: вместе со сдвигом, который ещё в пути. */
+export const useListStickyScroll = (): SharedValue<number> =>
+  useListContext().stickyScroll;
+
+/** Сдвиг, о котором просят нативный слой. */
+export const useListExpectedShift = (): SharedValue<IExpectedShift> =>
+  useListContext().expectedShift;
 
 /** Геометрия списка на UI-потоке. */
 export const useListLayoutValues = (): IAnchorListLayoutValues =>
