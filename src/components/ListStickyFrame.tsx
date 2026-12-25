@@ -1,6 +1,7 @@
 import React, { memo, ReactNode, useMemo } from "react";
 import type { SharedValue } from "react-native-reanimated";
 import Animated, {
+  useAnimatedReaction,
   useAnimatedStyle,
   useDerivedValue,
   useSharedValue,
@@ -13,6 +14,7 @@ import {
   STICKY_OFFSET_EVENT,
 } from "../debug";
 import { debugClock, debugFlag, logFromWorklet } from "../debug/debug-worklet";
+import type { IResizeMotion } from "../hooks";
 import { useListSignal } from "../hooks";
 import {
   ListItemFrameProvider,
@@ -23,6 +25,7 @@ import {
 } from "../model";
 import type { AnchorListStickyEdge } from "../types";
 import { getAxisSlotStyle, getAxisTranslate } from "./axis";
+import { ListResizeSlot } from "./ListResizeSlot";
 import {
   isContainerParked,
   resolveStickyPlacement,
@@ -48,6 +51,8 @@ export interface IAnchorListStickyFrameProps {
   itemIndex: number;
   /** Содержимое подрезано по слоту строки. */
   clipped: boolean;
+  /** Плавное изменение размера; undefined — выключено. */
+  resize: IResizeMotion | undefined;
   /**
    * Содержимое ячейки. Смещение и признак «нарисован слоем» приходят сюда
    * shared values: их применяет сама ячейка, без рендера на каждый кадр.
@@ -81,6 +86,7 @@ export const ListStickyFrame = memo<IAnchorListStickyFrameProps>(
     limit,
     itemIndex,
     clipped,
+    resize,
     children,
   }) => {
     const scrollOffset = useListScrollOffset();
@@ -99,6 +105,21 @@ export const ListStickyFrame = memo<IAnchorListStickyFrameProps>(
       edge,
       size,
     );
+
+    // Пока строка едет на своё место и открывается, кромку она встречает там,
+    // где нарисована, а не там, куда её положила раскладка.
+    const shiftBase = resize?.shift.base;
+    const shiftMotion = resize?.shift.motion;
+    const revealBase = resize?.reveal.base;
+    const revealMotion = resize?.reveal.motion;
+    const motion = useDerivedValue(() => ({
+      shift: (shiftBase?.value ?? 0) + (shiftMotion?.value ?? 0),
+      // Строка целиком прилипает своей настоящей длиной.
+      hidden:
+        mode === "offset"
+          ? (revealBase?.value ?? 0) + (revealMotion?.value ?? 0)
+          : 0,
+    }));
 
     const offset = useDerivedValue(() => {
       if (!active) return 0;
@@ -126,13 +147,13 @@ export const ListStickyFrame = memo<IAnchorListStickyFrameProps>(
 
       const shift = getStickyOffset({
         edge,
-        position,
-        size,
+        position: position + motion.value.shift,
+        size: size - motion.value.hidden,
         scrollLength,
         scroll: scrollOffset.value,
         contentOrigin,
         edgeOffset: edgeOffset?.value ?? 0,
-        limit,
+        limit: limit === undefined ? undefined : limit + motion.value.shift,
         stickySize,
       });
 
@@ -181,6 +202,29 @@ export const ListStickyFrame = memo<IAnchorListStickyFrameProps>(
       return shift;
     });
 
+    const publishedMotion =
+      edge === "start" ? pinnedIndices.startMotion : pinnedIndices.endMotion;
+
+    useAnimatedReaction(
+      () => ({
+        ...motion.value,
+        isDrawn:
+          active &&
+          (edge === "start"
+            ? pinnedIndices.start.value
+            : pinnedIndices.end.value) === itemIndex,
+      }),
+      ({ shift, hidden, isDrawn }) => {
+        const last = publishedMotion.value;
+
+        if (!isDrawn || (last.shift === shift && last.hidden === hidden)) {
+          return;
+        }
+
+        publishedMotion.value = { shift, hidden };
+      },
+    );
+
     /** Последняя напечатанная видимость копии внутри контента. */
     const debugHidden = useSharedValue("");
 
@@ -194,13 +238,13 @@ export const ListStickyFrame = memo<IAnchorListStickyFrameProps>(
           : pinnedIndices.end.value) === itemIndex &&
         isPinnedAtEdge({
           edge,
-          position,
-          size,
+          position: position + motion.value.shift,
+          size: size - motion.value.hidden,
           scrollLength,
           scroll: scrollOffset.value,
           contentOrigin,
           edgeOffset: edgeOffset?.value ?? 0,
-          limit,
+          limit: limit === undefined ? undefined : limit + motion.value.shift,
           stickySize,
         });
 
@@ -236,39 +280,58 @@ export const ListStickyFrame = memo<IAnchorListStickyFrameProps>(
     const animatedStyle = useAnimatedStyle(() => ({
       opacity: mode === "container" && pinnedByOverlay.value ? 0 : 1,
       transform: getAxisTranslate(
-        mode === "container" ? offset.value : 0,
+        (mode === "container" ? offset.value : 0) +
+          (shiftMotion?.value ?? 0) -
+          (revealMotion?.value ?? 0),
         horizontal,
       ),
     }));
+    const shiftOffset = resize?.shift.offset ?? 0;
+    const revealOffset = resize?.reveal.offset ?? 0;
     const style = useMemo(
       () => [
         getAxisSlotStyle({
-          position,
+          position: position + shiftOffset - revealOffset,
           clipSize: clipped ? size : undefined,
           horizontal,
         }),
         active ? { zIndex: STICKY_Z_INDEX[edge] } : undefined,
       ],
-      [position, size, clipped, edge, active, horizontal],
+      [
+        position,
+        shiftOffset,
+        revealOffset,
+        size,
+        clipped,
+        edge,
+        active,
+        horizontal,
+      ],
     );
 
     // В режиме `container` трансформом едет вся строка, и её видимость
     // считается от сдвинутого места. В режиме `offset` строка стоит, едет
     // объект внутри — сдвигать её геометрию нельзя.
+    const drawnShift = useDerivedValue(
+      () => (mode === "container" ? offset.value : 0) + motion.value.shift,
+    );
     const frame = useMemo(
-      () => ({
-        position,
-        size,
-        shift: mode === "container" ? offset : undefined,
-      }),
-      [position, size, mode, offset],
+      () => ({ position, size, shift: drawnShift }),
+      [position, size, drawnShift],
+    );
+    const content = (
+      <ListItemFrameProvider value={frame}>
+        {children(offset, pinnedByOverlay)}
+      </ListItemFrameProvider>
     );
 
     return (
       <Animated.View style={[style, animatedStyle]}>
-        <ListItemFrameProvider value={frame}>
-          {children(offset, pinnedByOverlay)}
-        </ListItemFrameProvider>
+        {resize ? (
+          <ListResizeSlot resize={resize}>{content}</ListResizeSlot>
+        ) : (
+          content
+        )}
       </Animated.View>
     );
   },

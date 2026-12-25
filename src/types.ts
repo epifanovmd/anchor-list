@@ -150,6 +150,12 @@ export interface IAnchorListMaintainVisibleContentPosition<TItem> {
   shouldRestorePosition?: (item: TItem, index: number) => boolean;
 }
 
+/** Настройки плавного изменения размера строк. */
+export interface IAnchorListItemResizeAnimation {
+  /** Длительность, мс; по умолчанию 250. */
+  duration?: number;
+}
+
 /** Автоприлипание к концу списка при добавлении элементов. */
 export interface IAnchorListMaintainScrollAtEnd {
   /** Прилипать только если пользователь уже у конца. */
@@ -729,6 +735,13 @@ export interface IAnchorListOwnProps<TItem> {
   anchoredEndSpace?: IAnchorListAnchoredEndSpace;
   /** Удержание видимой позиции при изменениях выше вьюпорта. */
   maintainVisibleContentPosition?: IAnchorListMaintainVisibleContentPosition<TItem>;
+  /**
+   * Плавно менять размер строк: раскрытие, правка, ответ, растущий по частям.
+   *
+   * Раскладка сразу итоговая, анимируется только картинка — на UI-потоке.
+   * Включать и выключать на ходу не стоит: ячейки перемонтируются.
+   */
+  animateItemResize?: boolean | IAnchorListItemResizeAnimation;
   /** Автоприлипание к концу при добавлении элементов. */
   maintainScrollAtEnd?: IAnchorListMaintainScrollAtEnd;
   /** Порог «у конца» для `maintainScrollAtEnd` и `isNearEnd`, px. */

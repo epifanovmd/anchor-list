@@ -58,6 +58,9 @@ export const ListStickyPin = memo<IAnchorListStickyPinProps>(
     const edgeOffset = config.offset;
     const stickySize = config.size ?? geometry?.size ?? 0;
 
+    const motion =
+      edge === "start" ? pinnedIndices.startMotion : pinnedIndices.endMotion;
+
     const debug = debugFlag("sticky");
     const clock = debugClock();
     /** Последняя напечатанная видимость копии в слое. */
@@ -69,13 +72,16 @@ export const ListStickyPin = memo<IAnchorListStickyPinProps>(
         geometry !== undefined &&
         isPinnedAtEdge({
           edge,
-          position: geometry.position,
-          size: geometry.size,
+          position: geometry.position + motion.value.shift,
+          size: geometry.size - motion.value.hidden,
           scrollLength,
           scroll: scrollOffset.value,
           contentOrigin,
           edgeOffset: shift,
-          limit: geometry.limit,
+          limit:
+            geometry.limit === undefined
+              ? undefined
+              : geometry.limit + motion.value.shift,
           stickySize,
         });
 

@@ -1,6 +1,7 @@
 import React, { ComponentType, memo, useEffect, useMemo, useRef } from "react";
 import { View } from "react-native";
 
+import type { IResizeMotion } from "../hooks";
 import { useListSignals } from "../hooks";
 import {
   ListItemFrameProvider,
@@ -16,6 +17,8 @@ import { getAxisSlotStyle } from "./axis";
 import { getContainerSignalNames } from "./container-signals";
 import type { IAnchorListItemContentProps } from "./ListItemContent";
 import { ListItemContent } from "./ListItemContent";
+import { ListResizeContainer } from "./ListResizeContainer";
+import { ListResizeFrame } from "./ListResizeFrame";
 import { ListStickyFrame } from "./ListStickyFrame";
 
 interface IAnchorListItemContainerProps {
@@ -24,6 +27,8 @@ interface IAnchorListItemContainerProps {
   renderItem: (props: IAnchorListRenderItemProps<unknown>) => React.ReactNode;
   extraData: unknown;
   ItemSeparatorComponent?: ComponentType<unknown> | null;
+  /** Длительность плавного изменения размера, мс; 0 — скачком. */
+  resizeDuration?: number;
 }
 
 /**
@@ -42,7 +47,13 @@ interface IAnchorListItemContainerProps {
  * заводить её для всех строк нельзя.
  */
 export const ListItemContainer = memo<IAnchorListItemContainerProps>(
-  ({ id, renderItem, extraData, ItemSeparatorComponent }) => {
+  ({
+    id,
+    renderItem,
+    extraData,
+    ItemSeparatorComponent,
+    resizeDuration = 0,
+  }) => {
     const runtime = useListRuntime();
     const horizontal = useListHorizontal();
     const signalNames = useMemo(() => getContainerSignalNames(id), [id]);
@@ -111,29 +122,54 @@ export const ListItemContainer = memo<IAnchorListItemContainerProps>(
       ? resolvedItemType
       : itemKey;
 
-    if (frameEdge) {
+    const renderSticky = (
+      edge: AnchorListStickyEdge,
+      resize: IResizeMotion | undefined,
+    ) => (
+      <ListStickyFrame
+        edge={edge}
+        resize={resize}
+        active={!!stickyEdge}
+        position={resolvedPosition}
+        size={resolvedSize}
+        scrollLength={resolvedScrollLength}
+        limit={stickyLimit}
+        itemIndex={itemIndex}
+        clipped={clipped ?? false}
+      >
+        {(offset, pinned) => (
+          <ListItemContent
+            key={contentKey}
+            {...contentProps}
+            stickyOffset={stickyEdge ? offset : undefined}
+            stickyPinned={stickyEdge ? pinned : undefined}
+          />
+        )}
+      </ListStickyFrame>
+    );
+
+    if (resizeDuration > 0) {
       return (
-        <ListStickyFrame
-          edge={frameEdge}
-          active={!!stickyEdge}
-          position={resolvedPosition}
-          size={resolvedSize}
-          scrollLength={resolvedScrollLength}
-          limit={stickyLimit}
-          itemIndex={itemIndex}
-          clipped={clipped ?? false}
-        >
-          {(offset, pinned) => (
-            <ListItemContent
-              key={contentKey}
-              {...contentProps}
-              stickyOffset={stickyEdge ? offset : undefined}
-              stickyPinned={stickyEdge ? pinned : undefined}
-            />
-          )}
-        </ListStickyFrame>
+        <ListResizeContainer id={id} duration={resizeDuration}>
+          {resize =>
+            frameEdge ? (
+              renderSticky(frameEdge, resize)
+            ) : (
+              <ListResizeFrame
+                position={resolvedPosition}
+                size={resolvedSize}
+                clipped={clipped ?? false}
+                resize={resize}
+              >
+                <ListItemContent key={contentKey} {...contentProps} />
+              </ListResizeFrame>
+            )
+          }
+        </ListResizeContainer>
       );
     }
+
+    if (frameEdge) return renderSticky(frameEdge, undefined);
 
     const style = getAxisSlotStyle({
       position: resolvedPosition,

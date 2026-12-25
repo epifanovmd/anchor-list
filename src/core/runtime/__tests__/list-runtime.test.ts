@@ -3680,3 +3680,372 @@ describe("ListRuntime — серия вставок над экраном", () =
     });
   });
 });
+
+describe("ListRuntime — плавное изменение размера", () => {
+  beforeEach(() => {
+    jest.useFakeTimers({ doNotFake: ["queueMicrotask"] });
+    globalThis.requestAnimationFrame = (callback: FrameRequestCallback) =>
+      setTimeout(() => callback(0), 16) as unknown as number;
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  const ROW = 80;
+  const DURATION = 250;
+
+  /** Лента, у которой нативный слой сразу применяет компенсацию. */
+  const createStand = (
+    props: Partial<IAnchorListRuntimeProps<IRow>> = {},
+    { count = 40, offset }: { count?: number; offset?: number } = {},
+  ) => {
+    let data = rows(count, "m", 0);
+    const overrides = {
+      getFixedItemSize: undefined,
+      drawDistance: 200,
+      maintainScrollAtEnd: true,
+      maintainScrollAtEndAnimated: true,
+      maintainVisibleContentPositionData: true,
+      maintainVisibleContentPositionSize: true,
+      resizeDuration: DURATION,
+      ...props,
+    };
+    const { store, runtime, adapter } = createRuntime(data, overrides);
+    const native = { offset: 0 };
+    let adjusted = store.peek("scrollAdjust") ?? 0;
+
+    (adapter.getOffset as jest.Mock).mockImplementation(() => native.offset);
+    store.listen("scrollAdjust", value => {
+      // Порядок как на устройстве: смещение зажато по новой длине контента ещё
+      // до того, как к нему прибавлен сдвиг распорки.
+      native.offset = Math.min(native.offset, store.peek("maxScroll") ?? 0);
+      native.offset += (value ?? 0) - adjusted;
+      adjusted = value ?? 0;
+    });
+    // Контент стал короче — нативный слой сам зажимает смещение по его концу.
+    store.listen("maxScroll", value => {
+      native.offset = Math.min(native.offset, value ?? 0);
+    });
+
+    const sizes = new Map<string, number>();
+    const measure = () => {
+      for (const key of boundKeys(store)) {
+        runtime.setItemSize(key, sizes.get(key) ?? ROW);
+      }
+    };
+    const wait = (frames: number) => {
+      for (let i = 0; i < frames; i++) {
+        measure();
+        nextFrame();
+      }
+    };
+
+    wait(60);
+    native.offset = offset ?? Math.max(0, count * ROW - SCROLL_LENGTH);
+    runtime.setScroll(native.offset);
+    wait(60);
+
+    const containerOf = (key: string) => {
+      for (let id = 0; id < (store.peek("numContainers") ?? 0); id++) {
+        if (
+          store.peek(`containerItemKey${id}`) === key &&
+          store.peek(`containerPosition${id}`) !== POSITION_OUT_OF_VIEW
+        ) {
+          return id;
+        }
+      }
+
+      return -1;
+    };
+    const align = () =>
+      props.alignItemsAtEnd
+        ? Math.max(0, SCROLL_LENGTH - (store.peek("totalSize") ?? 0))
+        : 0;
+    /** Итоговое место на экране: туда строка доедет. */
+    const topOf = (key: string) =>
+      store.peek(`containerPosition${containerOf(key)}`)! -
+      native.offset +
+      align();
+    const shiftOf = (key: string) =>
+      store.peek(`containerShift${containerOf(key)}`) ?? 0;
+
+    return {
+      store,
+      runtime,
+      adapter,
+      wait,
+      containerOf,
+      topOf,
+      shiftOf,
+      offset: () => native.offset,
+      scrollBy: (delta: number) => {
+        native.offset += delta;
+        runtime.setScroll(native.offset);
+        nextFrame();
+      },
+      toEnd: () => {
+        native.offset = store.peek("maxScroll") ?? 0;
+        runtime.setScroll(native.offset);
+      },
+      /** Рост в том же коммите: замер и всё, что успевает до отрисовки. */
+      resize: async (key: string, size: number) => {
+        sizes.set(key, size);
+        runtime.setItemSize(key, size);
+        await Promise.resolve();
+      },
+      insert: (extra: IRow[]) => {
+        data = [...data, ...extra];
+        runtime.setProps(createProps(data, overrides));
+      },
+      visible: () =>
+        boundKeys(store).filter(
+          key => topOf(key) + ROW > 0 && topOf(key) < SCROLL_LENGTH,
+        ),
+    };
+  };
+
+  /** Где строки нарисованы, если анимация ещё не тронулась с места. */
+  const drawn = (stand: ReturnType<typeof createStand>, keys: string[]) =>
+    keys.map(key => stand.topOf(key) + stand.shiftOf(key));
+
+  it.each([
+    ["у конца", "m39", undefined, {}],
+    ["в середине ленты", "m12", 800, {}],
+    ["в середине, без удержания", "m12", 800, { maintainVisible: false }],
+  ])(
+    "%s: в кадре новой раскладки все строки там, где стояли",
+    async (_, key, offset, { maintainVisible = true }: any) => {
+      const stand = createStand(
+        { maintainVisibleContentPositionSize: maintainVisible },
+        { offset },
+      );
+      const keys = stand.visible();
+      const before = drawn(stand, keys);
+
+      await stand.resize(key, ROW + 120);
+
+      drawn(stand, keys).forEach((top, i) =>
+        expect(top).toBeCloseTo(before[i]!, 3),
+      );
+      // И раскладка при этом уже итоговая — ехать есть куда.
+      expect(keys.some(row => Math.abs(stand.shiftOf(row)) > 100)).toBe(true);
+    },
+  );
+
+  it.each([
+    ["с удержанием", true],
+    ["без удержания", false],
+  ])("сжатие у конца ленты, %s: скачка нет", async (_, size) => {
+    // Лента упирается в новый конец сама, без компенсации списка.
+    const stand = createStand({ maintainVisibleContentPositionSize: size });
+
+    await stand.resize("m38", ROW + 200);
+    stand.toEnd();
+    stand.wait(60);
+
+    const keys = stand.visible();
+    const before = drawn(stand, keys);
+
+    await stand.resize("m38", ROW);
+    drawn(stand, keys).forEach((top, i) =>
+      expect(top).toBeCloseTo(before[i]!, 3),
+    );
+    expect(stand.topOf("m39")).toBeCloseTo(SCROLL_LENGTH - ROW, 1);
+
+    // Нижний край строки доезжает вверх, и подрезать её при этом нельзя.
+    const id = stand.containerOf("m38");
+
+    expect(stand.store.peek(`containerReveal${id}`)).toBe(0);
+    expect(stand.store.peek(`containerClipped${id}`)).toBe(false);
+  });
+
+  it("новая порция посреди перехода не сдвигает строки скачком", async () => {
+    const stand = createStand();
+    const keys = stand.visible();
+
+    for (let step = 1; step <= 6; step++) {
+      const before = drawn(stand, keys);
+
+      await stand.resize("m39", ROW + step * 20);
+      drawn(stand, keys).forEach((top, i) =>
+        expect(top).toBeCloseTo(before[i]!, 3),
+      );
+      stand.wait(3);
+    }
+
+    // Лента всё это время у конца сама, без догоняющего скролла.
+    expect(stand.adapter.scrollToEnd).not.toHaveBeenCalled();
+    expect(stand.topOf("m39")).toBeCloseTo(SCROLL_LENGTH - ROW - 120, 1);
+  });
+
+  it("короткий прижатый к концу чат растёт вверх, а не вниз", async () => {
+    const stand = createStand({ alignItemsAtEnd: true }, { count: 3 });
+    const keys = ["m0", "m1", "m2"];
+    const before = drawn(stand, keys);
+
+    await stand.resize("m1", ROW + 60);
+
+    drawn(stand, keys).forEach((top, i) =>
+      expect(top).toBeCloseTo(before[i]!, 3),
+    );
+    expect(stand.shiftOf("m2")).toBeCloseTo(0);
+    expect(stand.shiftOf("m0")).toBeCloseTo(60);
+  });
+
+  it("лента, доехавшая до конца посреди ответа, дальше держит низ", async () => {
+    // Доехала — ещё не значит «стоит»: покой наступает по паузе в событиях. Рост
+    // в этом промежутке запускал доезд, доезд продлевал сам себя, и весь остаток
+    // ответа лента догоняла конец рывками.
+    const stand = createStand();
+
+    stand.runtime.onGestureBegin();
+    stand.scrollBy(-200);
+    stand.scrollBy(-200);
+    stand.wait(20);
+    stand.scrollBy(200);
+    stand.runtime.onGestureEnd();
+    stand.scrollBy(100);
+    stand.toEnd();
+
+    for (let step = 1; step <= 6; step++) {
+      await stand.resize("m39", ROW + step * 20);
+      stand.wait(3);
+      expect(stand.topOf("m39") + ROW + step * 20).toBeCloseTo(
+        SCROLL_LENGTH,
+        0,
+      );
+    }
+
+    stand.wait(60);
+    expect(stand.adapter.scrollToEnd).not.toHaveBeenCalled();
+    expect(stand.topOf("m39") + ROW + 120).toBeCloseTo(SCROLL_LENGTH, 0);
+  });
+
+  it("рост на подъезде к концу не перебивает инерцию", async () => {
+    // Доезд, запущенный здесь, остановил бы её рывком и дальше догонял бы
+    // каждую порцию. До конца при этом остаётся столько же, сколько было.
+    const stand = createStand();
+    const left = () => stand.runtime.getContentSize() - stand.offset();
+
+    stand.runtime.onGestureBegin();
+    stand.scrollBy(-200);
+    stand.wait(20);
+    stand.scrollBy(100);
+    stand.runtime.onGestureEnd();
+    stand.scrollBy(60);
+
+    const before = left();
+
+    await stand.resize("m39", ROW + 20);
+    expect(left()).toBeCloseTo(before, 1);
+    stand.scrollBy(20);
+    await stand.resize("m39", ROW + 40);
+    expect(left()).toBeCloseTo(before - 20, 1);
+    stand.wait(2);
+    expect(stand.adapter.scrollToEnd).not.toHaveBeenCalled();
+
+    // Инерции до конца не хватило — остаток добирается, когда лента встала.
+    stand.wait(40);
+    expect(stand.adapter.scrollToEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it("палец у самого конца рост не перехватывает", async () => {
+    const stand = createStand();
+
+    stand.runtime.onGestureBegin();
+    stand.scrollBy(-30);
+
+    const top = stand.topOf("m38");
+
+    await stand.resize("m39", ROW + 40);
+    stand.wait(2);
+
+    expect(stand.topOf("m38")).toBeCloseTo(top, 1);
+  });
+
+  it("чат, переросший экран, держит низ без догоняющего скролла", async () => {
+    // Пока контент короче экрана, до конца — меньше нуля. Доезд, запущенный по
+    // такому расстоянию, считался бы идущим и отобрал бы низ у следующих порций.
+    const stand = createStand({ alignItemsAtEnd: true }, { count: 3 });
+
+    for (let step = 1; step <= 25; step++) {
+      await stand.resize("m2", ROW + step * 20);
+      stand.wait(4);
+
+      const bottom = stand.topOf("m2") + ROW + step * 20;
+
+      expect(bottom).toBeCloseTo(SCROLL_LENGTH, 0);
+    }
+
+    expect(stand.adapter.scrollToEnd).not.toHaveBeenCalled();
+  });
+
+  it("строки, которые выталкивает за экран, живут до конца перехода", async () => {
+    const stand = createStand({ drawDistance: 0 });
+    const top = stand.visible()[0]!;
+
+    await stand.resize("m39", ROW + 400);
+    expect(stand.containerOf(top)).not.toBe(-1);
+    stand.wait(4);
+    expect(stand.containerOf(top)).not.toBe(-1);
+  });
+
+  it("выросшая строка подрезана, пока открывается, и только тогда", async () => {
+    const stand = createStand();
+    const clipped = () =>
+      stand.store.peek(`containerClipped${stand.containerOf("m38")}`);
+
+    await stand.resize("m38", ROW + 60);
+    expect(clipped()).toBe(true);
+    expect(stand.store.peek(`containerReveal${stand.containerOf("m38")}`)).toBe(
+      60,
+    );
+
+    stand.wait(Math.ceil(DURATION / 16) + 2);
+    expect(clipped()).toBe(false);
+  });
+
+  it("новые строки снизу едут вместе с соседками, а не ложатся на них", async () => {
+    // Высокая строка сжалась: снизу подтянулись те, что не были смонтированы.
+    const stand = createStand({ drawDistance: 0 }, { offset: 800 });
+
+    await stand.resize("m12", ROW + 380);
+    stand.wait(30);
+    await stand.resize("m12", ROW);
+
+    const order = boundKeys(stand.store)
+      .filter(key => stand.containerOf(key) !== -1)
+      .sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)))
+      .filter(key => Number(key.slice(1)) > 12);
+    const moves = order.map(key => stand.shiftOf(key));
+
+    expect(order.length).toBeGreaterThan(3);
+    // Одинаковый остаток пути у всех, кто ниже.
+    const base = drawn(stand, order);
+
+    for (let i = 1; i < base.length; i++) {
+      expect(base[i]! - base[i - 1]!).toBeCloseTo(ROW, 1);
+    }
+    expect(moves.length).toBe(order.length);
+  });
+
+  it("уточнение оценки и новые сообщения не анимируются", () => {
+    const stand = createStand();
+
+    stand.insert(rows(1, "new", 0));
+    stand.wait(20);
+
+    expect(stand.containerOf("new0")).not.toBe(-1);
+    expect(stand.shiftOf("new0")).toBe(0);
+    expect(stand.shiftOf("m38")).toBe(0);
+  });
+
+  it("без пропа раскладка меняется как прежде", async () => {
+    const stand = createStand({ resizeDuration: 0 });
+
+    await stand.resize("m39", ROW + 60);
+    stand.wait(2);
+    expect(stand.shiftOf("m38")).toBe(0);
+  });
+});

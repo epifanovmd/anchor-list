@@ -14,6 +14,7 @@
 export { AnchorList } from "./components";
 export {
   useAnchorListItemHighlight,
+  useAnchorListItemReveal,
   useAnchorListItemState,
   useAnchorListItemVisibility,
   useAnchorListState,

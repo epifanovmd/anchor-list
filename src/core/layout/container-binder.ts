@@ -37,6 +37,13 @@ export interface IContainerBinderOptions {
    * Позиции в метриках его не знают — вычитается он на выходе в дерево.
    */
   getHeldShift?: () => number;
+  /**
+   * Строка открывается до нового размера.
+   *
+   * Подрезается и в кадре: прирост ещё не показан, и без границ он лёг бы поверх
+   * соседних строк.
+   */
+  isRevealing?: (key: string) => boolean;
 }
 
 /** Запрошенные строки и границы подрезки на текущем проходе. */
@@ -250,7 +257,10 @@ export class ContainerBinder {
     const previousPosition = store.peek(`containerPosition${id}`);
     const position = this.toLayer(placement.position);
 
-    store.set(`containerClipped${id}`, placement.clipped);
+    store.set(
+      `containerClipped${id}`,
+      placement.clipped || this.isRevealing(request.key),
+    );
     store.set(`containerItemKey${id}`, request.key);
     store.set(`containerItemIndex${id}`, request.index);
     const nextItem = getItem(request.index);
@@ -325,7 +335,14 @@ export class ContainerBinder {
       store.notifyPosition(key, retainedPosition);
     }
     store.set(`containerItemSize${id}`, placement.size);
-    store.set(`containerClipped${id}`, placement.clipped);
+    store.set(
+      `containerClipped${id}`,
+      placement.clipped || this.isRevealing(key),
+    );
+  }
+
+  private isRevealing(key: string): boolean {
+    return this.options.isRevealing?.(key) ?? false;
   }
 
   /** Позиция контейнера в дереве; ждущий замера стоит вне контента как есть. */
@@ -357,7 +374,10 @@ export class ContainerBinder {
         pixelRatio: this.options.pixelRatio ?? 1,
       });
 
-      store.set(`containerClipped${id}`, placement.clipped);
+      store.set(
+        `containerClipped${id}`,
+        placement.clipped || this.isRevealing(request.key),
+      );
     }
   }
 

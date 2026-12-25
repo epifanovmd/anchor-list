@@ -35,6 +35,7 @@ const OWN_PROPS: Record<keyof IAnchorListOwnProps<unknown>, true> = {
   alignItemsAtEnd: true,
   anchoredEndSpace: true,
   maintainVisibleContentPosition: true,
+  animateItemResize: true,
   maintainScrollAtEnd: true,
   maintainScrollAtEndThreshold: true,
   initialScroll: true,

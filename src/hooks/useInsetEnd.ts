@@ -21,6 +21,11 @@ export interface IInsetEndOptions {
   /** Короткий контент прижимается к концу. */
   alignItemsAtEnd: boolean;
   /**
+   * Отступ, под который прижатие уже поставила раскладка; undefined — всё
+   * прижатие остаётся трансформу.
+   */
+  alignInset: SharedValue<number> | undefined;
+  /**
    * Размеры контента на UI-потоке — зеркала сигналов.
    *
    * Из них складывается высота контента без нижнего отступа. По замеру
@@ -63,6 +68,8 @@ export interface IInsetEndOptions {
 export interface IInsetEnd {
   /** Сдвиг слоя контейнеров к концу оси: прижимает короткий контент к концу. */
   alignOffset: SharedValue<number>;
+  /** Часть этого сдвига, которой нет в раскладке: ход клавиатуры. */
+  alignMotion: SharedValue<number>;
   /** Длина распорки в конце контента: отступ плюс запас на ход раскладки. */
   spacer: SharedValue<number>;
 }
@@ -86,6 +93,7 @@ export interface IInsetEnd {
 export const useInsetEnd = ({
   insetEnd,
   alignItemsAtEnd,
+  alignInset,
   totalSize,
   contentOrigin,
   footerSize,
@@ -100,6 +108,7 @@ export const useInsetEnd = ({
   revealed,
 }: IInsetEndOptions): IInsetEnd => {
   const alignOffset = useSharedValue(0);
+  const alignMotion = useSharedValue(0);
   const spacer = useSharedValue(0);
   /** Отступ, на котором посчитан прошлый кадр, и его тогдашняя дельта. */
   const appliedInset = useSharedValue(0);
@@ -121,8 +130,9 @@ export const useInsetEnd = ({
         footerSize.value +
         anchoredEndSpaceSize.value,
       length: scrollLength.value,
+      placedInset: alignInset?.value,
     }),
-    ({ inset, base, length }) => {
+    ({ inset, base, length, placedInset }) => {
       // До первой раскладки решать не о чем: вьюпорта ещё нет. Место под
       // отступ при этом отдаётся сразу — на нём стоит стартовая позиция.
       if (length <= 0) {
@@ -163,6 +173,12 @@ export const useInsetEnd = ({
       });
 
       alignOffset.value = layout.alignOffset;
+      // Обе половины — из одних и тех же размеров: о новой высоте контента здесь
+      // узнают позже коммита, и разница не должна этого замечать.
+      alignMotion.value =
+        alignItemsAtEnd && placedInset !== undefined
+          ? layout.alignOffset - Math.max(0, length - base - placedInset)
+          : layout.alignOffset;
       spacer.value = layout.spacer;
 
       if (debug.value) {
@@ -270,5 +286,8 @@ export const useInsetEnd = ({
     },
   );
 
-  return useMemo(() => ({ alignOffset, spacer }), [alignOffset, spacer]);
+  return useMemo(
+    () => ({ alignOffset, alignMotion, spacer }),
+    [alignOffset, alignMotion, spacer],
+  );
 };

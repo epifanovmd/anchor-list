@@ -5,15 +5,27 @@ import Animated, { useAnimatedStyle } from "react-native-reanimated";
 import { useListSignals } from "../hooks";
 import { useListHorizontal } from "../model";
 import type { IAnchorListRenderItemProps } from "../types";
-import { getAxisLengthStyle, getAxisTranslate } from "./axis";
+import {
+  getAxisAnchorStyle,
+  getAxisLengthStyle,
+  getAxisTranslate,
+} from "./axis";
 import { ListItemContainer } from "./ListItemContainer";
 
 interface IAnchorListContainersProps {
   renderItem: (props: IAnchorListRenderItemProps<unknown>) => React.ReactNode;
   extraData: unknown;
   ItemSeparatorComponent?: ComponentType<unknown> | null;
-  /** Сдвиг к концу оси, прижимающий короткий контент к концу списка. */
-  alignOffset: SharedValue<number>;
+  /** Длительность плавного изменения размера строк, мс; 0 — скачком. */
+  resizeDuration: number;
+  /**
+   * Сдвиг к концу оси, прижимающий короткий контент, — за вычетом того, что уже
+   * поставила раскладка (`alignSize`).
+   *
+   * При плавном изменении размера целиком на UI-потоке он отставал бы от
+   * раскладки на кадр, и растущее сообщение подпрыгивало бы на каждой порции.
+   */
+  alignMotion: SharedValue<number>;
 }
 
 const SIGNALS = [
@@ -21,6 +33,7 @@ const SIGNALS = [
   "totalSize",
   "readyToRender",
   "concealed",
+  "alignSize",
 ] as const;
 
 /**
@@ -37,12 +50,19 @@ const SIGNALS = [
  * клавиатурой.
  */
 export const ListContainers = memo<IAnchorListContainersProps>(
-  ({ renderItem, extraData, ItemSeparatorComponent, alignOffset }) => {
+  ({
+    renderItem,
+    extraData,
+    ItemSeparatorComponent,
+    resizeDuration,
+    alignMotion,
+  }) => {
     const [
       numContainers = 0,
       totalSize = 0,
       readyToRender = false,
       concealed = false,
+      alignSize = 0,
     ] = useListSignals(SIGNALS);
     const horizontal = useListHorizontal();
 
@@ -57,13 +77,14 @@ export const ListContainers = memo<IAnchorListContainersProps>(
     const style = useMemo(
       () => [
         getAxisLengthStyle(totalSize, horizontal),
+        getAxisAnchorStyle(alignSize, horizontal),
         { opacity: readyToRender && !concealed ? 1 : 0 },
       ],
-      [totalSize, readyToRender, concealed, horizontal],
+      [totalSize, alignSize, readyToRender, concealed, horizontal],
     );
 
     const alignStyle = useAnimatedStyle(() => ({
-      transform: getAxisTranslate(alignOffset.value, horizontal),
+      transform: getAxisTranslate(alignMotion.value, horizontal),
     }));
 
     return (
@@ -75,6 +96,7 @@ export const ListContainers = memo<IAnchorListContainersProps>(
             renderItem={renderItem}
             extraData={extraData}
             ItemSeparatorComponent={ItemSeparatorComponent}
+            resizeDuration={resizeDuration}
           />
         ))}
       </Animated.View>

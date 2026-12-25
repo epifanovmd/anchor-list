@@ -38,6 +38,16 @@ export interface IAnchorListSignals {
    * а цель ещё не встала на место.
    */
   concealed: boolean;
+  /**
+   * Прижатие короткого контента к концу, каким его видит раскладка.
+   *
+   * Настоящее считается на UI-потоке, в такт клавиатуре, и о новой высоте
+   * контента узнаёт отдельно от коммита. Это — та же величина на момент
+   * раскладки: слой ставит её вместе с позициями строк.
+   */
+  alignSize: number;
+  /** Нижний отступ, при котором посчитан `alignSize`. */
+  alignInset: number;
   /** Высота подвала списка. */
   footerSize: number;
   /** Распорка у конца, поднимающая якорный элемент к верхней кромке. */
@@ -156,6 +166,12 @@ type ContainerSignals = {
 } & {
   /** Содержимое подрезается по записанной высоте: элемент вне вьюпорта. */
   [K in `containerClipped${number}`]: boolean;
+} & {
+  /** Накопленная поправка места при плавном изменении размера. */
+  [K in `containerShift${number}`]: number;
+} & {
+  /** Накопленное изменение размера, до которого доезжает конец строки. */
+  [K in `containerReveal${number}`]: number;
 };
 
 /** Все сигналы списка: общие плюс адресные сигналы каждого контейнера. */
@@ -180,6 +196,8 @@ export const INITIAL_SIGNALS: Partial<AnchorListSignalMap> = {
   contentOrigin: 0,
   heldShift: 0,
   concealed: false,
+  alignSize: 0,
+  alignInset: 0,
   footerSize: 0,
   anchoredEndSpaceSize: 0,
   numContainers: 0,

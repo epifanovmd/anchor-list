@@ -92,6 +92,17 @@ export interface IAnchorListContextValue {
 export interface IAnchorListStickyPinnedIndices {
   start: SharedValue<number>;
   end: SharedValue<number>;
+  /** Незаконченный плавный ход строки-якоря, по кромкам. */
+  startMotion: SharedValue<IAnchorListStickyMotion>;
+  endMotion: SharedValue<IAnchorListStickyMotion>;
+}
+
+/** Насколько нарисованная строка-якорь расходится со своей раскладкой. */
+export interface IAnchorListStickyMotion {
+  /** Сколько ей осталось до своего места. */
+  shift: number;
+  /** Ещё не открытая часть у её конца. */
+  hidden: number;
 }
 
 /** Часть контекста, неизменная всю жизнь списка. */

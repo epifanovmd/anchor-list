@@ -58,3 +58,27 @@ export const ListItemFrameProvider = ItemFrameContext.Provider;
 /** Геометрия строки текущей ячейки; null — узел отрисован вне ячейки. */
 export const useListItemFrame = (): IAnchorListItemFrame | null =>
   useContext(ItemFrameContext);
+
+/**
+ * Плавный рост строки: поправка, вставшая вместе с раскладкой, и встречный ход.
+ *
+ * Отдельно от геометрии: та меняется и от чужих замеров, а это — только когда
+ * растёт сама строка.
+ */
+export interface IAnchorListItemRevealMotion {
+  offset: number;
+  motion: SharedValue<number>;
+  /** Их сумма — ещё не открытая часть; у сжимающейся строки меньше нуля. */
+  hidden: SharedValue<number>;
+}
+
+const ItemRevealContext = createContext<IAnchorListItemRevealMotion | null>(
+  null,
+);
+
+/** Раздаёт поддереву ячейки ход её роста. */
+export const ListItemRevealProvider = ItemRevealContext.Provider;
+
+/** Плавный рост строки текущей ячейки; null — выключен. */
+export const useListItemReveal = (): IAnchorListItemRevealMotion | null =>
+  useContext(ItemRevealContext);

@@ -15,6 +15,8 @@ const DEFAULT_DRAW_DISTANCE = 400;
 const DEFAULT_EDGE_THRESHOLD = 0.5;
 /** Порог, в пределах которого список считается прижатым к концу. */
 const DEFAULT_MAINTAIN_AT_END_THRESHOLD = 0.1;
+/** Длительность плавного изменения размера строк по умолчанию, мс. */
+const DEFAULT_RESIZE_DURATION = 250;
 
 /**
  * Пропы, влияющие на расчёт раскладки и поведение скролла.
@@ -62,6 +64,10 @@ export interface IAnchorListRuntimeProps<TItem> {
   maintainVisibleContentPositionData: boolean;
   /** Компенсировать изменение размеров уже отрисованных элементов. */
   maintainVisibleContentPositionSize: boolean;
+  /** Короткий контент прижат к концу. */
+  alignItemsAtEnd?: boolean;
+  /** Длительность плавного изменения размера строк, мс; 0 — скачком. */
+  resizeDuration?: number;
   /** Разрешён ли элемент как якорь восстановления. */
   shouldRestorePosition?: (index: number) => boolean;
   /** Стартовая позиция скролла. */
@@ -141,6 +147,17 @@ const resolveInitialScroll = (
   return resolved;
 };
 
+/** Длительность плавного изменения размера; 0 — выключено. */
+export const resolveResizeDuration = (
+  animate: IAnchorListProps<unknown>["animateItemResize"],
+): number => {
+  if (!animate) return 0;
+
+  return animate === true
+    ? DEFAULT_RESIZE_DURATION
+    : (animate.duration ?? DEFAULT_RESIZE_DURATION);
+};
+
 export const createRuntimeProps = <TItem>(
   props: IAnchorListProps<TItem>,
 ): IAnchorListRuntimeProps<TItem> => {
@@ -161,6 +178,7 @@ export const createRuntimeProps = <TItem>(
     maintainScrollAtEndThreshold = DEFAULT_MAINTAIN_AT_END_THRESHOLD,
     maintainScrollAtEnd,
     maintainVisibleContentPosition,
+    animateItemResize,
     initialScroll,
     anchoredEndSpace,
     sticky,
@@ -196,6 +214,8 @@ export const createRuntimeProps = <TItem>(
       maintainVisibleContentPosition?.data ?? false,
     maintainVisibleContentPositionSize:
       maintainVisibleContentPosition?.size ?? false,
+    alignItemsAtEnd: props.alignItemsAtEnd ?? false,
+    resizeDuration: resolveResizeDuration(animateItemResize),
     shouldRestorePosition: shouldRestorePosition
       ? (index: number) => {
           const item = data[index];

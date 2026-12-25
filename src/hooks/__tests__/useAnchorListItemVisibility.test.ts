@@ -73,7 +73,12 @@ const renderCell = ({
     runtime: {} as IAnchorListContextValue["runtime"],
     scrollOffset: sharedValue(scroll),
     sticky: [],
-    stickyPinned: { start: sharedValue(-1), end: sharedValue(-1) },
+    stickyPinned: {
+      start: sharedValue(-1),
+      end: sharedValue(-1),
+      startMotion: sharedValue({ shift: 0, hidden: 0 }),
+      endMotion: sharedValue({ shift: 0, hidden: 0 }),
+    },
     horizontal: false,
     layout: {
       scrollLength: sharedValue(500),

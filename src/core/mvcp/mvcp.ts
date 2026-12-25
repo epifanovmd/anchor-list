@@ -100,6 +100,11 @@ export class MaintainVisibleContentPosition {
     return this.armed;
   }
 
+  /** Снятая опора — конец контента, а не строка. */
+  isHoldingEnd(): boolean {
+    return this.armed && this.heldEnd !== undefined;
+  }
+
   /** Индекс опоры до изменения; -1 — опоры нет. */
   getAnchorIndex(): number {
     return this.armed ? (this.anchors[0]?.index ?? -1) : -1;

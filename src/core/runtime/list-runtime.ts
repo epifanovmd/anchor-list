@@ -47,6 +47,7 @@ import {
   LayoutScheduler,
   limitNewRequests,
   RenderReadiness,
+  ResizeTransition,
 } from "../layout";
 import {
   getCompensationSpeedLimit,
@@ -191,6 +192,8 @@ const ANIMATED_FAR_SCREENS = 3;
 const ANIMATED_TAIL_SCREENS = 1.5;
 /** Меньше стольких кадров строки цели ещё не дошли до экрана. */
 const LANDING_MIN_FRAMES = 2;
+/** Сколько после смены размеров вьюпорта строки переверстываются, мс. */
+const REFLOW_MS = 400;
 const NO_INDICES: number[] = [];
 /** Дольше стольких кадров переход не ждёт замеров своих строк. */
 const LANDING_MAX_FRAMES = 6;
@@ -233,6 +236,11 @@ export class ListRuntime<TItem> {
   private readonly stickyPublisher: StickyPublisher;
   private readonly viewability: ViewabilityTracker<TItem>;
   private readonly binder: ContainerBinder;
+  private readonly resize: ResizeTransition;
+  /** Рост принят на подъезде к концу: доехала ли лента, станет ясно в покое. */
+  private approachedEnd = false;
+  /** До этого времени размеры меняет поворот экрана, а не содержимое. */
+  private reflowUntil = 0;
   /** Сколько новых строк запаса успевает к кадру; см. {@link BindBudget}. */
   private readonly budget = new BindBudget(perfNow);
   /** Кому отдавать нарисованное, пока идёт замер; см. {@link reportCoverage}. */
@@ -442,6 +450,19 @@ export class ListRuntime<TItem> {
       getStickyLimit: index => this.getStickyLimit(index),
       pixelRatio: props.pixelRatio,
       getHeldShift: () => this.heldShift,
+      isRevealing: key => this.resize.isRevealing(key),
+    });
+
+    this.resize = new ResizeTransition({
+      store,
+      metrics: this.metrics,
+      pool: this.pool,
+      getDuration: () => this.props.resizeDuration ?? 0,
+      getVisibleKeys: () => this.getVisibleKeys(),
+      onSettled: () => {
+        this.layoutRevision++;
+        this.calculateItemsInView();
+      },
     });
 
     this.endSpace = new AnchoredEndSpace({
@@ -749,6 +770,14 @@ export class ListRuntime<TItem> {
 
     if (previous?.width === width && previous.height === height) return;
 
+    // Сменился поперечный размер — поворот экрана: переверстаются все строки
+    // разом, и это не их рост. Продольный меняет клавиатура, и он ни при чём.
+    const isVertical = height === this.scrollLength;
+
+    if (isVertical ? previous?.width !== width : previous?.height !== height) {
+      this.reflowUntil = Date.now() + REFLOW_MS;
+    }
+
     this.store.set("scrollSize", { width, height });
   }
 
@@ -803,6 +832,11 @@ export class ListRuntime<TItem> {
       return;
     }
 
+    const sizeBefore = this.getLayerSize();
+
+    // Снятые места относятся к прежним данным: сначала — их раскладка.
+    if (this.resize.isArmed()) this.scheduler.flush();
+
     const maintainData =
       sourceChanged &&
       props.maintainVisibleContentPositionData &&
@@ -839,8 +873,13 @@ export class ListRuntime<TItem> {
     this.checkThresholds();
     if (initialChanged) this.initialScroll.apply();
 
-    // Новый контент удлинил список: если пользователь стоял у конца, держим его там.
-    if (this.didLayout && !this.initialScroll.isActive()) {
+    // Новый контент удлинил список: если пользователь стоял у конца, держим его
+    // там. Правка строки его ещё не удлинила — о ней скажет замер.
+    if (
+      this.didLayout &&
+      !this.initialScroll.isActive() &&
+      (this.metrics.hasPending() || this.getLayerSize() !== sizeBefore)
+    ) {
       this.followEnd(wasAtEnd);
     }
   }
@@ -852,15 +891,39 @@ export class ListRuntime<TItem> {
    * инерции прочь от конца ещё в пределах порога. Доезд в этот момент рвал бы
    * ленту из-под пальца.
    */
-  private followEnd(wasAtEnd: boolean): void {
-    const isLeaving =
+  private followEnd(wasAtEnd: boolean, heldEnd = false): void {
+    // Ехать некуда: лента уже у конца. Или рост принят на подъезде к нему, и
+    // расстояние не изменилось — новый доезд оборвал бы инерцию, а потом догонял
+    // бы каждую порцию растущего сообщения.
+    const isApproaching = heldEnd && this.isMoving();
+    const isSettled =
+      isApproaching ||
+      (!this.metrics.hasPending() &&
+        (this.store.peek("distanceFromEnd") ?? Infinity) < 1);
+
+    if (isApproaching) this.approachedEnd = true;
+    if (!this.isLeavingEnd() && !isSettled) this.maintainAtEnd.run(wasAtEnd);
+  }
+
+  /** Инерции до конца не хватило: добрать остаток, раз лента уже встала. */
+  private finishApproach(): void {
+    if (!this.approachedEnd) return;
+
+    this.approachedEnd = false;
+    this.followEnd(
+      this.store.peek("isWithinMaintainScrollAtEndThreshold") ?? false,
+    );
+  }
+
+  /** Ленту держат или уводят от конца. */
+  private isLeavingEnd(): boolean {
+    return (
       this.touching ||
       (!this.atRest &&
         this.scrollDirection < 0 &&
         !this.programmatic.isActive() &&
-        !this.maintainAtEnd.isActive());
-
-    if (!isLeaving) this.maintainAtEnd.run(wasAtEnd);
+        !this.maintainAtEnd.isActive())
+    );
   }
 
   /** Новый размер вьюпорта. */
@@ -1048,6 +1111,7 @@ export class ListRuntime<TItem> {
       // строки вплотную за кадром снова закрылись своими границами.
       this.calculateItemsInView();
       this.settleHeldShift();
+      this.finishApproach();
     }, SCROLL_IDLE_MS);
   }
 
@@ -1057,6 +1121,7 @@ export class ListRuntime<TItem> {
     // раньше первого события скролла.
     this.atRest = false;
     this.touching = true;
+    this.approachedEnd = false;
     // Нативный слой читает точки снапа, когда палец отпускает экран: к этому
     // моменту они должны быть посчитаны по тому, что измерилось в полёте.
     this.publishSnapOffsets();
@@ -1765,12 +1830,83 @@ export class ListRuntime<TItem> {
       });
     }
 
+    const resizes = this.isResizeAnimated(key);
+
+    if (resizes) {
+      const index = this.metrics.getIndexByKey(key)!;
+
+      this.resize.capture(key, size - this.metrics.getSize(index));
+    }
+
     this.atEndBeforeMeasure ??=
       this.store.peek("isWithinMaintainScrollAtEndThreshold") ?? false;
     this.metrics.setMeasuredSize(key, size);
     this.layoutRevision++;
 
     this.scheduler.schedule();
+    if (resizes) this.scheduler.flushAfterCommit();
+  }
+
+  /**
+   * Показывать ли смену размера плавно.
+   *
+   * Только у строки на экране, чей прежний размер был измерен: уточнение оценки
+   * — не движение. И не посреди перехода: там место каждой строки решает он.
+   */
+  private isResizeAnimated(key: string): boolean {
+    const index = this.metrics.getIndexByKey(key);
+
+    if (
+      !this.props.resizeDuration ||
+      index === undefined ||
+      !this.metrics.hasMeasured(key) ||
+      this.store.peek("readyToRender") !== true ||
+      this.landing !== undefined ||
+      Date.now() < this.landedUntil ||
+      Date.now() < this.reflowUntil
+    ) {
+      return false;
+    }
+
+    const top = this.metrics.getPosition(index);
+
+    return (
+      top < this.scroll + this.scrollLength &&
+      top + this.metrics.getSize(index) > this.scroll
+    );
+  }
+
+  /**
+   * Прижатие короткого контента к концу — вместе с раскладкой.
+   *
+   * Отступ снизу здесь тот, что был, пока не изменилось что-то ещё: ход
+   * клавиатуры ведёт UI-поток, и раскладка не должна гнаться за ним.
+   */
+  private publishAlign(): void {
+    const { store } = this;
+
+    if (!this.props.alignItemsAtEnd || !this.props.resizeDuration) return;
+
+    const height =
+      this.getLayerSize() +
+      this.getHeaderEnd() +
+      (store.peek("footerSize") ?? 0) +
+      (store.peek("anchoredEndSpaceSize") ?? 0);
+    const resolve = (inset: number) =>
+      this.scrollLength > 0
+        ? Math.max(0, this.scrollLength - height - inset)
+        : 0;
+
+    if (resolve(store.peek("alignInset") ?? 0) === store.peek("alignSize")) {
+      return;
+    }
+
+    const inset = this.adapter?.getInsetEnd?.() ?? 0;
+
+    store.batch(() => {
+      store.set("alignInset", inset);
+      store.set("alignSize", resolve(inset));
+    });
   }
 
   /**
@@ -1784,8 +1920,7 @@ export class ListRuntime<TItem> {
   private isGrowingAtEnd(key: string): boolean {
     return (
       this.props.maintainScrollAtEnd &&
-      !this.isMoving() &&
-      !this.maintainAtEnd.isTravelling() &&
+      !this.isLeavingEnd() &&
       this.metrics.hasMeasured(key) &&
       (this.store.peek("isWithinMaintainScrollAtEndThreshold") ?? false)
     );
@@ -1940,6 +2075,7 @@ export class ListRuntime<TItem> {
     this.reveal();
     this.releaseLanded();
     this.highlight.dispose();
+    this.resize.dispose();
   }
 
   /**
@@ -2072,6 +2208,7 @@ export class ListRuntime<TItem> {
    * формулу — и разойтись с той, по которой список сам себя ограничивает.
    */
   private publishGeometry(): void {
+    this.publishAlign();
     const contentSize = this.contentSize.get();
 
     this.store.set("contentSize", contentSize);
@@ -2189,18 +2326,42 @@ export class ListRuntime<TItem> {
 
     this.atEndBeforeMeasure = undefined;
     this.lastFlushAt = Date.now();
+
+    const heldEnd = this.mvcp.isHoldingEnd();
+
     this.metrics.clearPending();
 
-    // По снятому якорю, а не по пропу: какой из них решает, было
-    // известно лишь до замера — ждущих строк здесь уже нет. И на броске замер
-    // якорь не снимает, и проходить через компенсацию не за чем — это стоило бы
-    // двух привязок вместо одной ради сдвига, которого не было.
-    if (this.mvcp.isArmed()) {
-      this.restoreVisiblePosition("размер");
-    } else {
-      this.catchUpLiveScroll();
-      this.calculateItemsInView();
-    }
+    // Поправки плавного изменения размера обязаны уйти в дерево одним снимком с
+    // позициями: порознь они — скачок туда и обратно.
+    this.store.batch(() => {
+      // По снятому якорю, а не по пропу: какой из них решает, было
+      // известно лишь до замера — ждущих строк здесь уже нет. И на броске замер
+      // якорь не снимает, и проходить через компенсацию не за чем — это стоило бы
+      // двух привязок вместо одной ради сдвига, которого не было.
+      let clamped: number;
+
+      if (this.mvcp.isArmed()) {
+        const offset = this.scroll + this.getContentOrigin();
+        const adjust = this.store.peek("scrollAdjust") ?? 0;
+
+        this.restoreVisiblePosition("размер");
+        clamped =
+          this.scroll +
+          this.getContentOrigin() -
+          offset -
+          ((this.store.peek("scrollAdjust") ?? 0) - adjust);
+      } else {
+        this.catchUpLiveScroll();
+        this.calculateItemsInView();
+        clamped = Math.min(
+          0,
+          (this.store.peek("maxScroll") ?? 0) -
+            this.scroll -
+            this.getContentOrigin(),
+        );
+      }
+      this.resize.apply(clamped);
+    });
 
     // Замер контента, пришедший посреди этого пересчёта, — теперь, когда сумма
     // элементов и кадр снова сходятся: другого может и не прийти.
@@ -2212,7 +2373,7 @@ export class ListRuntime<TItem> {
     this.readiness.reveal();
 
     if (this.didLayout && !this.initialScroll.isActive()) {
-      this.followEnd(wasAtEnd);
+      this.followEnd(wasAtEnd, heldEnd);
     }
 
     if (listPerf.enabled) {
@@ -2328,7 +2489,11 @@ export class ListRuntime<TItem> {
     }
 
     const pending = this.metrics.getPendingIndices();
-    const landing = this.landing?.indices ?? NO_INDICES;
+    const kept = this.resize.getKeptIndices();
+    const landing =
+      kept.length > 0
+        ? [...(this.landing?.indices ?? NO_INDICES), ...kept]
+        : (this.landing?.indices ?? NO_INDICES);
     const cached = this.requestCache;
     const canReuseRequests =
       cached !== undefined &&

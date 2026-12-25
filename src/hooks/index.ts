@@ -1,4 +1,5 @@
 export * from "./useAnchorListItemHighlight";
+export * from "./useAnchorListItemReveal";
 export * from "./useAnchorListItemState";
 export * from "./useAnchorListItemVisibility";
 export * from "./useAnchorListState";
@@ -8,4 +9,5 @@ export * from "./useInsetEnd";
 export * from "./useListScrollHandler";
 export * from "./useListSharedValues";
 export * from "./useListSignals";
+export * from "./useResizeMotion";
 export * from "./useStickyAnchor";

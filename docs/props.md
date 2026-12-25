@@ -412,6 +412,24 @@ interface IAnchorListMaintainVisibleContentPosition<TItem> {
 
 Полный разбор — [Удержание позиции](maintain-position.md).
 
+### `animateItemResize?: boolean | IAnchorListItemResizeAnimation`
+
+Плавно менять размер строк: раскрытие текста, правка, ответ, растущий по частям.
+
+```ts
+interface IAnchorListItemResizeAnimation {
+  duration?: number; // мс, по умолчанию 250
+}
+```
+
+Раскладка сразу итоговая, анимируется только картинка — на UI-потоке. Поэтому
+удержание позиции, прилипание к концу и подгрузка работают так же, как без
+анимации. Анимируются измеряемые строки на экране, чей прежний размер был
+измерен.
+
+Включать и выключать на ходу не стоит: ячейки перемонтируются. Как подготовить
+ячейку — [Отрисовка строк](rendering.md#плавное-изменение-размера).
+
 ### `maintainScrollAtEnd?: IAnchorListMaintainScrollAtEnd`
 
 Автоприлипание к концу списка при добавлении элементов.
@@ -803,6 +821,8 @@ Android: так контент едет за клавиатурой без ры�
 | `maintainScrollAtEndThreshold` | `0.1` |
 | `maintainVisibleContentPosition.data` | `false` |
 | `maintainVisibleContentPosition.size` | `false` |
+| `animateItemResize` | `false` |
+| `animateItemResize.duration` | `250` |
 | `maintainScrollAtEnd.animated` | `false` |
 | `maintainScrollAtEnd.onlyWhenAtEnd` | `false` |
 | `sticky[].mode` | `"container"` |

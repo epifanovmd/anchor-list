@@ -167,6 +167,7 @@ const AnchorListInner = <TItem,>(
   const edgeTotalSize = useSharedValue(0);
   const edgeContentOrigin = useSharedValue(0);
   const edgeFooterSize = useSharedValue(0);
+  const edgeAlignInset = useSharedValue(0);
   // Фаза жеста. Своя, а не та, что просят наружу: раскладка нижнего отступа
   // обязана уступать жесту и без чужой подписки.
   const isDragging = useSharedValue(false);
@@ -178,6 +179,10 @@ const AnchorListInner = <TItem,>(
   // Якоря, которые слой прилипших копий уже нарисовал: -1 — копии нет.
   const pinnedStartIndex = useSharedValue(-1);
   const pinnedEndIndex = useSharedValue(-1);
+  // Остаток плавного хода у тех же якорей: копия обязана знать, что строка под
+  // ней нарисована ещё не на своём итоговом месте.
+  const startMotion = useSharedValue(AT_REST);
+  const endMotion = useSharedValue(AT_REST);
 
   useEffect(() => {
     if (!__DEV__ || rtlWarned || !horizontal || !I18nManager.isRTL) return;
@@ -209,6 +214,7 @@ const AnchorListInner = <TItem,>(
   const insetEndLayout = useInsetEnd({
     insetEnd,
     alignItemsAtEnd: props.alignItemsAtEnd ?? false,
+    alignInset: props.animateItemResize ? edgeAlignInset : undefined,
     totalSize: edgeTotalSize,
     contentOrigin: edgeContentOrigin,
     footerSize: edgeFooterSize,
@@ -286,13 +292,14 @@ const AnchorListInner = <TItem,>(
       },
       // Резинка у начала — не позиция: расчёт видит кромку, а не перелёт.
       getOffset: () => Math.max(0, scrollOffset.value),
+      getInsetEnd: () => insetEnd?.value ?? 0,
     });
 
     return () => {
       runtime.setAdapter(undefined);
       runtime.dispose();
     };
-  }, [runtime, store, scrollRef, scrollOffset, horizontal]);
+  }, [runtime, store, scrollRef, scrollOffset, insetEnd, horizontal]);
 
   useImperativeHandle(
     ref,
@@ -333,8 +340,13 @@ const AnchorListInner = <TItem,>(
   );
 
   const stickyPinned = useMemo(
-    () => ({ start: pinnedStartIndex, end: pinnedEndIndex }),
-    [pinnedStartIndex, pinnedEndIndex],
+    () => ({
+      start: pinnedStartIndex,
+      end: pinnedEndIndex,
+      startMotion,
+      endMotion,
+    }),
+    [pinnedStartIndex, pinnedEndIndex, startMotion, endMotion],
   );
 
   const contextValue = useMemo(
@@ -389,6 +401,15 @@ const AnchorListInner = <TItem,>(
   );
 
   useListSharedValues(store, scrollOffset, edgeGeometry);
+
+  // Внутренняя величина: наружу она не отдаётся, и общего зеркала у неё нет.
+  useEffect(() => {
+    edgeAlignInset.value = store.peek("alignInset") ?? 0;
+
+    return store.listen("alignInset", value => {
+      edgeAlignInset.value = value;
+    });
+  }, [store, edgeAlignInset]);
   useEdgeSharedValues(scrollOffset, sharedValues, edgeGeometry, {
     startThreshold: runtimeProps.startReachedThreshold,
     endThreshold: runtimeProps.endReachedThreshold,
@@ -636,7 +657,8 @@ const AnchorListInner = <TItem,>(
           renderItem={renderItemUntyped}
           extraData={extraData}
           ItemSeparatorComponent={ItemSeparatorComponent}
-          alignOffset={insetEndLayout.alignOffset}
+          resizeDuration={runtimeProps.resizeDuration ?? 0}
+          alignMotion={insetEndLayout.alignMotion}
         />
       ) : null}
 
@@ -675,6 +697,9 @@ const AnchorListInner = <TItem,>(
     </ListContextProvider>
   );
 };
+
+/** Строка стоит на своём месте и открыта целиком. */
+const AT_REST = { shift: 0, hidden: 0 };
 
 const styles = StyleSheet.create({
   scroll: { flex: 1 },

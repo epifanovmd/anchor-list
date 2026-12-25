@@ -31,6 +31,14 @@ const createValue = (store: ListStore): IAnchorListContextValue => ({
   stickyPinned: {
     start: { value: -1 } as SharedValue<number>,
     end: { value: -1 } as SharedValue<number>,
+    startMotion: { value: { shift: 0, hidden: 0 } } as SharedValue<{
+      shift: number;
+      hidden: number;
+    }>,
+    endMotion: { value: { shift: 0, hidden: 0 } } as SharedValue<{
+      shift: number;
+      hidden: number;
+    }>,
   },
   sticky: [],
 });

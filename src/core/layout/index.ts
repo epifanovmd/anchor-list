@@ -6,4 +6,5 @@ export * from "./container-requests";
 export * from "./content-size";
 export * from "./layout-scheduler";
 export * from "./render-readiness";
+export * from "./resize-transition";
 export * from "./visible-range";
