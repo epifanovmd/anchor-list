@@ -1,4 +1,5 @@
 export * from "./anchored-end-space";
+export * from "./bind-budget";
 export * from "./container-binder";
 export * from "./container-placement";
 export * from "./container-requests";

@@ -6,7 +6,9 @@ import {
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 
+import { getBlankPx } from "../perf";
 import type { IAnchorListScrollHandlers } from "../types";
+import type { IBlankProbe } from "./useBlankProbe";
 
 /**
  * Шаг, с которым пересчёт диапазона уходит в JS, по умолчанию, px.
@@ -88,7 +90,36 @@ export interface IAnchorListScrollHandlerOptions {
   onMomentumEnd: () => void;
   /** Обработчики вызывающего: получают каждое событие как есть, после своих. */
   externalHandlers?: IAnchorListScrollHandlers;
+  /** Проба пустот; работает, только пока идёт замер. */
+  blankProbe?: IBlankProbe;
 }
+
+/** Меньшая незакрытая полоса — округление раскладки, а не дыра в кадре. */
+const MIN_BLANK_PX = 4;
+
+/** Сверить кадр с тем, что закоммичено; см. {@link useBlankProbe}. */
+const sampleBlank = (
+  { coverage, counted }: IBlankProbe,
+  offset: number,
+  scrollLength: number,
+): void => {
+  "worklet";
+
+  const painted = coverage.value;
+
+  if (painted === undefined) return;
+
+  const px = getBlankPx(painted, offset, scrollLength);
+  const isBlank = px > MIN_BLANK_PX;
+  const { frames, blankFrames, sumPx, maxPx } = counted.value;
+
+  counted.value = {
+    frames: frames + 1,
+    blankFrames: isBlank ? blankFrames + 1 : blankFrames,
+    sumPx: isBlank ? sumPx + px : sumPx,
+    maxPx: isBlank ? Math.max(maxPx, px) : maxPx,
+  };
+};
 
 /**
  * Смещение для расчёта в JS: в пределах контента.
@@ -143,6 +174,7 @@ export const useListScrollHandler = ({
   onEndDrag,
   onMomentumEnd,
   externalHandlers,
+  blankProbe,
 }: IAnchorListScrollHandlerOptions) => {
   /** Смещение, при котором в JS уходил последний пересчёт диапазона. */
   const lastReportedScroll = useSharedValue(0);
@@ -156,6 +188,15 @@ export const useListScrollHandler = ({
       scrollOffset.value = offset;
       if (publishedScrollOffset) publishedScrollOffset.value = offset;
       externalHandlers?.onScroll?.(event);
+      if (blankProbe) {
+        sampleBlank(
+          blankProbe,
+          offset,
+          horizontal
+            ? event.layoutMeasurement.width
+            : event.layoutMeasurement.height,
+        );
+      }
 
       const reported = getReportedOffset(event, horizontal);
 

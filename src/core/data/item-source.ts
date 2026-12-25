@@ -1,4 +1,4 @@
-import type { ListMetrics } from "../../model";
+import type { IListDataChange, ListMetrics } from "../../model";
 
 /**
  * Сколько появившихся элементов держать без места до измерения.
@@ -23,27 +23,32 @@ const DEFAULT_ITEM_TYPE = "";
  * Дальние строки за кадром, им хватает среднего. Если прежних строк не
  * осталось — данные сменились целиком, — прилегать не к чему.
  */
-const pickPending = (keys: string[], appeared: Set<string>): string[] => {
+const pickPending = (
+  keys: string[],
+  appeared: Set<string>,
+  { start, added }: IListDataChange,
+): string[] => {
   if (appeared.size <= PENDING_LIMIT) return [...appeared];
   if (appeared.size === keys.length) return [];
 
-  // Расстояние до ближайшей прежней строки — двумя проходами по данным.
-  const distance = new Array<number>(keys.length).fill(Infinity);
-  let last = -Infinity;
+  // Расстояние до ближайшей прежней строки — двумя проходами по правке: все
+  // строки вне её прежние.
+  const distance = new Array<number>(added);
+  let last = start > 0 ? start - 1 : -Infinity;
 
-  for (let index = 0; index < keys.length; index++) {
-    if (!appeared.has(keys[index]!)) last = index;
-    distance[index] = index - last;
+  for (let offset = 0; offset < added; offset++) {
+    if (!appeared.has(keys[start + offset]!)) last = start + offset;
+    distance[offset] = start + offset - last;
   }
 
-  last = Infinity;
-  for (let index = keys.length - 1; index >= 0; index--) {
-    if (!appeared.has(keys[index]!)) last = index;
-    distance[index] = Math.min(distance[index]!, last - index);
+  last = start + added < keys.length ? start + added : Infinity;
+  for (let offset = added - 1; offset >= 0; offset--) {
+    if (!appeared.has(keys[start + offset]!)) last = start + offset;
+    distance[offset] = Math.min(distance[offset]!, last - start - offset);
   }
 
-  return keys
-    .map((key, index) => ({ key, distance: distance[index]! }))
+  return distance
+    .map((value, offset) => ({ key: keys[start + offset]!, distance: value }))
     .filter(({ key }) => appeared.has(key))
     .sort((a, b) => a.distance - b.distance)
     .slice(0, PENDING_LIMIT)
@@ -65,9 +70,33 @@ export interface IItemSourceExtractors<TItem> {
   getItemGap?: (item: TItem, index: number) => number;
 }
 
+/**
+ * Смотрит ли функция на индекс элемента.
+ *
+ * По числу объявленных параметров: `item => item.id` индекса не видит. Функция,
+ * объявившая его, считается зависимой, даже если не пользуется, — ошибиться в
+ * эту сторону стоит полного разбора, а в обратную — чужих ключей.
+ */
+const usesIndex = (extractor: { length: number } | undefined): boolean =>
+  extractor !== undefined && extractor.length !== 1;
+
+/** Заменить кусок массива, не трогая исходный. */
+const spliceArray = <T>(
+  source: T[],
+  { start, removed }: IListDataChange,
+  added: T[],
+): T[] => source.slice(0, start).concat(added, source.slice(start + removed));
+
 /** Зависимости разбора данных. */
 export interface IItemSourceOptions {
   metrics: ListMetrics;
+  /**
+   * Нужно ли появившимся в этой правке ждать замера; без него — всегда.
+   *
+   * Ждущую строку приходится смонтировать. Ради правки далеко от экрана это
+   * десятки строк, которых никто не увидит, — им хватает среднего.
+   */
+  shouldAwaitMeasure?: (change: IListDataChange) => boolean;
 }
 
 /**
@@ -86,36 +115,46 @@ export interface IItemSourceOptions {
  */
 export class ItemSource<TItem> {
   private readonly metrics: ListMetrics;
+  private readonly shouldAwaitMeasure: IItemSourceOptions["shouldAwaitMeasure"];
   private keys: string[] = [];
   private types: string[] = [];
+  /** Данные и функции прошлого разбора: по ним ищется, что изменилось. */
+  private data: readonly TItem[] = [];
+  private extractors: IItemSourceExtractors<TItem> | undefined;
 
-  constructor({ metrics }: IItemSourceOptions) {
+  constructor({ metrics, shouldAwaitMeasure }: IItemSourceOptions) {
     this.metrics = metrics;
+    this.shouldAwaitMeasure = shouldAwaitMeasure;
   }
 
   /** Разобрать данные и передать раскладке новые ключи, типы и размеры. */
   apply(
     data: readonly TItem[],
-    {
+    extractors: IItemSourceExtractors<TItem>,
+  ): void {
+    const {
       keyExtractor,
       getItemType,
       getFixedItemSize,
       gap = 0,
       getItemGap,
-    }: IItemSourceExtractors<TItem>,
-  ): void {
+    } = extractors;
+    const isFirst = this.keys.length === 0;
+    const known = isFirst ? undefined : this.findChange(data, extractors);
+    const change = known ?? {
+      start: 0,
+      removed: this.keys.length,
+      added: data.length,
+    };
     // Первое наполнение не в счёт: там новые все, и до измерений список всё
     // равно не показан.
-    const appeared = this.keys.length === 0 ? undefined : new Set<string>();
-    // Зазоры считаются вместе с ключами: зазор — свойство пары соседей, и
-    // любая перестановка данных меняет его у тех же строк.
-    const hasGaps = gap !== 0 || getItemGap !== undefined;
-    const gaps = hasGaps ? new Array<number>(data.length) : undefined;
+    const appeared = isFirst ? undefined : new Set<string>();
+    const keys = new Array<string>(change.added);
+    const types = new Array<string>(change.added);
+    const fixed: [string, number][] = [];
 
-    this.keys = new Array<string>(data.length);
-    this.types = new Array<string>(data.length);
-
-    for (let index = 0; index < data.length; index++) {
+    for (let offset = 0; offset < change.added; offset++) {
+      const index = change.start + offset;
       const item = data[index]!;
       const key = keyExtractor(item, index);
       const type = getItemType?.(item, index) ?? DEFAULT_ITEM_TYPE;
@@ -124,24 +163,114 @@ export class ItemSource<TItem> {
         appeared.add(key);
       }
 
-      this.keys[index] = key;
-      this.types[index] = type;
-      if (gaps) gaps[index] = getItemGap?.(item, index) ?? gap;
+      keys[offset] = key;
+      types[offset] = type;
 
       const fixedSize = getFixedItemSize?.(item, index, type);
 
-      if (fixedSize !== undefined) this.metrics.setFixedSize(key, fixedSize);
+      if (fixedSize !== undefined) fixed.push([key, fixedSize]);
     }
 
-    this.metrics.setItems(this.keys, this.types, gaps);
+    this.keys = known ? spliceArray(this.keys, known, keys) : keys;
+    this.types = known ? spliceArray(this.types, known, types) : types;
+    // Копия, а не ссылка: приложение вправе дописать прежний массив на месте и
+    // передать его копию — сравнение с ним самим не нашло бы ничего нового.
+    this.data = data.slice();
+    this.extractors = {
+      keyExtractor,
+      getItemType,
+      getFixedItemSize,
+      gap,
+      getItemGap,
+    };
+
+    // Объявленные размеры — до раскладки: она читает их сразу.
+    for (const [key, size] of fixed) this.metrics.setFixedSize(key, size);
+
+    this.metrics.setItems(
+      this.keys,
+      this.types,
+      // Зазоры по элементам считаются по всем строкам: зазор — свойство пары
+      // соседей, и правка меняет его у строк, которых сама не коснулась.
+      getItemGap
+        ? data.map((item, index) => getItemGap(item, index) ?? gap)
+        : gap,
+      known,
+    );
 
     // Появившийся элемент не занимает места, пока его не измерили: иначе на
     // кадр разошлись бы отведённое место и нарисованная высота.
-    if (appeared && appeared.size > 0) {
-      for (const key of pickPending(this.keys, appeared)) {
+    if (
+      appeared &&
+      appeared.size > 0 &&
+      (this.shouldAwaitMeasure?.(change) ?? true)
+    ) {
+      for (const key of pickPending(this.keys, appeared, change)) {
         this.metrics.markPending(key);
       }
     }
+  }
+
+  /**
+   * Чем новые данные отличаются от прежних.
+   *
+   * Зачем: почти каждая смена данных — одна строка или страница, а разбор
+   * всего списка на неё стоит как первое открытие: вызов `keyExtractor`,
+   * `getItemType` и несколько поисков в `Map` на каждую строку. На десятках
+   * тысяч строк это десятки миллисекунд на каждое пришедшее слово ответа.
+   *
+   * Сравнение по ссылке: прежний объект даёт прежние ключ, тип и размер. Это
+   * верно, только пока прежние и сами функции, — новая функция вправе ответить
+   * иначе, и список разбирается целиком.
+   *
+   * @returns undefined, если разобрать нужно всё.
+   */
+  private findChange(
+    data: readonly TItem[],
+    next: IItemSourceExtractors<TItem>,
+  ): IListDataChange | undefined {
+    const previous = this.data;
+    const before = this.extractors;
+
+    if (
+      before?.keyExtractor !== next.keyExtractor ||
+      before.getItemType !== next.getItemType ||
+      before.getFixedItemSize !== next.getFixedItemSize
+    ) {
+      return undefined;
+    }
+
+    const min = Math.min(previous.length, data.length);
+    let start = 0;
+
+    while (start < min && previous[start] === data[start]) start++;
+
+    let tail = 0;
+
+    while (
+      tail < min - start &&
+      previous[previous.length - 1 - tail] === data[data.length - 1 - tail]
+    ) {
+      tail++;
+    }
+
+    // Строки за правкой сменили индекс. Функция, которая на него смотрит, даст
+    // им другой ответ — переносить прежний нельзя.
+    if (
+      previous.length !== data.length &&
+      tail > 0 &&
+      (usesIndex(next.keyExtractor) ||
+        usesIndex(next.getItemType) ||
+        usesIndex(next.getFixedItemSize))
+    ) {
+      tail = 0;
+    }
+
+    return {
+      start,
+      removed: previous.length - tail - start,
+      added: data.length - tail - start,
+    };
   }
 
   /** Ключ элемента; undefined — индекс вне данных. */

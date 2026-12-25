@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
-import { createElement } from "react";
-import { act } from "react";
+import { act, createElement, memo } from "react";
 import type { SharedValue } from "react-native-reanimated";
 import TestRenderer from "react-test-renderer";
 
@@ -24,6 +23,7 @@ const createValue = (): IAnchorListContextValue => ({
     getItemKeyAt: () => undefined,
     setItemSize: () => {},
     setContainerItemSize: () => {},
+    onItemCommitted: () => {},
     isItemSizeFixed: () => false,
     isItemSizeKnown: () => false,
     getKnownItemSize: () => undefined,
@@ -125,5 +125,41 @@ describe("контекст списка", () => {
 
     error.mockRestore();
     silenceRendererNotice();
+  });
+});
+
+describe("ListContextProvider — смена наборов прилипания", () => {
+  it("правка одной строки чата не перерисовывает остальные ячейки", () => {
+    // Индексы дней приложение считает из данных, и с каждым сообщением набор
+    // приходит новым объектом. Строкам он не нужен.
+    const value = createValue();
+    const renders = { row: 0, sticky: 0 };
+    // Элементы созданы один раз: перерисовать их может только контекст.
+    const createProbe = (name: keyof typeof renders, useHook: () => unknown) =>
+      createElement(
+        // eslint-disable-next-line react/no-multi-comp -- проба, а не компонент
+        memo(() => {
+          useHook();
+          renders[name]++;
+
+          return null;
+        }),
+      );
+    const row = createProbe("row", useListRuntime);
+    const sticky = createProbe("sticky", useListSticky);
+    const tree = (next: IAnchorListContextValue) =>
+      createElement(ListContextProvider, { value: next }, row, sticky);
+    let renderer!: TestRenderer.ReactTestRenderer;
+
+    act(() => {
+      renderer = TestRenderer.create(tree(value));
+    });
+    act(() => {
+      renderer.update(
+        tree({ ...value, sticky: [{ edge: "start", indices: [0, 5] }] }),
+      );
+    });
+
+    expect(renders).toEqual({ row: 1, sticky: 2 });
   });
 });

@@ -1,4 +1,5 @@
 import { ItemSizes } from "./item-sizes";
+import type { IListDataChange } from "./key-index";
 import { KeyIndex } from "./key-index";
 import { PrefixPositions } from "./prefix-positions";
 import type { AnchorListSizeCache } from "./size-cache";
@@ -9,6 +10,19 @@ export interface IAnchorListMetricsOptions {
   /** Кэш измерений, переживающий список; см. {@link AnchorListSizeCache}. */
   sizeCache?: AnchorListSizeCache;
 }
+
+/** Расхождение с посчитанным размером меньше этого — шум сложения дробных. */
+const SIZE_DRIFT = 0.001;
+
+/** Зазоры перед строками: одно число на весь список или по числу на строку. */
+export type ListGaps = number | readonly number[];
+
+/** Зазор перед строкой; у первой его нет. */
+const getGapAt = (gaps: ListGaps, index: number): number => {
+  if (index === 0) return 0;
+
+  return typeof gaps === "number" ? gaps : (gaps[index] ?? 0);
+};
 
 /**
  * Размеры и позиции элементов — единая точка входа для всей раскладки.
@@ -33,35 +47,63 @@ export class ListMetrics {
    *
    * По индексу, а не по ключу: зазор — свойство пары соседей, и при вставке
    * выше он у той же строки может стать другим. Пересчитывается вместе с
-   * данными, как и типы.
+   * данными, как и типы. Одинаковый у всех зазор — одним числом: массив ради
+   * него пришлось бы собирать и сравнивать на каждой смене данных.
    */
-  private gaps: number[] = [];
+  private gaps: ListGaps = 0;
 
   constructor({ estimatedItemSize, sizeCache }: IAnchorListMetricsOptions) {
     this.sizes = new ItemSizes({ estimatedItemSize, sizeCache });
     this.positions = new PrefixPositions({
       getCount: () => this.index.getCount(),
-      getSize: index => this.getSize(index),
-      getGap: index => this.gaps[index] ?? 0,
+      getSize: index => this.resolveSize(index),
+      getGap: index => getGapAt(this.gaps, index),
     });
   }
 
   /**
    * Привязка к новым данным.
    *
-   * @param gaps зазор перед каждой строкой; без него зазоров нет.
+   * @param gaps зазор перед каждой строкой или один на всех; без него зазоров
+   * нет.
+   * @param change чем данные отличаются от прежних. С ним раскладка правится на
+   * месте; без него — считается заново с точки расхождения.
    * @returns индекс, с которого раскладка поехала: до него позиции остались
    * прежними и пересчёт не нужен.
    */
-  setItems(keys: string[], types: string[], gaps: number[] = []): number {
-    const keysDivergedAt = this.index.setItems(keys, types);
-    // Зазор может смениться и при тех же ключах — отредактированное сообщение
-    // сменило группу. Совпадение ключей о раскладке тогда ничего не говорит.
-    const gapsDivergedAt = this.findGapDivergence(gaps, keys.length);
+  setItems(
+    keys: string[],
+    types: string[],
+    gaps: ListGaps = 0,
+    change?: IListDataChange,
+  ): number {
+    const oldGaps = this.gaps;
+    const oldCount = this.index.getCount();
+    const keysDivergedAt = this.index.setItems(keys, types, change);
 
     this.gaps = gaps;
 
-    const divergedAt = Math.min(keysDivergedAt, gapsDivergedAt);
+    if (change) {
+      const { start, removed, added } = this.includeGapChange(
+        change,
+        oldGaps,
+        oldCount,
+        keys.length,
+      );
+
+      this.positions.splice(start, removed, added, index =>
+        getGapAt(oldGaps, index),
+      );
+
+      return start;
+    }
+
+    // Зазор может смениться и при тех же ключах — отредактированное сообщение
+    // сменило группу. Совпадение ключей о раскладке тогда ничего не говорит.
+    const divergedAt = Math.min(
+      keysDivergedAt,
+      this.findGapDivergence(oldGaps, keys.length),
+    );
 
     this.positions.markDirty(divergedAt);
 
@@ -69,15 +111,59 @@ export class ListMetrics {
   }
 
   /**
+   * Правка, расширенная до строк со сменившимся зазором.
+   *
+   * Зазор — свойство пары соседей: строка вне правки могла остаться той же, а
+   * зазор перед ней — смениться.
+   */
+  private includeGapChange(
+    change: IListDataChange,
+    oldGaps: ListGaps,
+    oldCount: number,
+    count: number,
+  ): IListDataChange {
+    // Одно и то же число на весь список: сравнивать по строкам нечего.
+    if (typeof this.gaps === "number" && this.gaps === oldGaps) return change;
+
+    let start = 0;
+
+    while (
+      start < change.start &&
+      getGapAt(this.gaps, start) === getGapAt(oldGaps, start)
+    ) {
+      start++;
+    }
+
+    const tailLimit = count - change.start - change.added;
+    let tail = 0;
+
+    while (
+      tail < tailLimit &&
+      getGapAt(this.gaps, count - 1 - tail) ===
+        getGapAt(oldGaps, oldCount - 1 - tail)
+    ) {
+      tail++;
+    }
+
+    return {
+      start,
+      removed: oldCount - tail - start,
+      added: count - tail - start,
+    };
+  }
+
+  /**
    * Первый индекс, где новые зазоры расходятся со старыми.
    *
    * @param count длина новых данных — она же ответ «расхождения нет».
    */
-  private findGapDivergence(next: number[], count: number): number {
-    const checked = Math.max(this.gaps.length, next.length);
+  private findGapDivergence(previous: ListGaps, count: number): number {
+    if (typeof this.gaps === "number" && this.gaps === previous) return count;
 
-    for (let index = 0; index < checked; index++) {
-      if ((this.gaps[index] ?? 0) !== (next[index] ?? 0)) return index;
+    for (let index = 0; index < count; index++) {
+      if (getGapAt(previous, index) !== getGapAt(this.gaps, index)) {
+        return index;
+      }
     }
 
     return count;
@@ -85,7 +171,7 @@ export class ListMetrics {
 
   /** Зазор перед элементом; у первого и без настройки — ноль. */
   getGap(index: number): number {
-    return index === 0 ? 0 : (this.gaps[index] ?? 0);
+    return getGapAt(this.gaps, index);
   }
 
   /** Размер, объявленный пропом: элемент не участвует в измерении. */
@@ -143,9 +229,12 @@ export class ListMetrics {
 
   /** Пометить появившийся элемент: до измерения он не занимает места. */
   markPending(key: string): void {
+    const index = this.index.getIndexByKey(key);
+    const before = index === undefined ? 0 : this.getSize(index);
+
     if (!this.sizes.markPending(key)) return;
 
-    this.markDirtyByKey(key);
+    this.applyResize(index, before);
   }
 
   /**
@@ -173,20 +262,31 @@ export class ListMetrics {
 
     if (cleared.length === 0) return;
 
-    // Грязным становится самый верхний из них: всё, что ниже, поедет следом.
-    let first = this.index.getCount();
-
+    // Поштучно, а не «всё ниже первого устарело»: место меняется у десятка
+    // строк, а суммарная высота после общего сброса считалась бы заново.
     for (const key of cleared) {
       const index = this.index.getIndexByKey(key);
 
-      if (index !== undefined && index < first) first = index;
+      if (index !== undefined) this.applyResize(index, 0);
     }
-
-    this.positions.markDirty(first);
   }
 
   /** Размер элемента: измеренный, объявленный или оценочный. */
   getSize(index: number): number {
+    const size = this.resolveSize(index);
+    const cached = this.positions.getCachedSize(index);
+
+    // Общий кэш измерений мог пополнить соседний список: позиции посчитаны по
+    // прежнему размеру, и строка легла бы поверх следующей.
+    if (cached !== undefined && Math.abs(cached - size) > SIZE_DRIFT) {
+      this.positions.resize(index, size - cached);
+    }
+
+    return size;
+  }
+
+  /** Размер из источника, без сверки с посчитанными позициями. */
+  private resolveSize(index: number): number {
     return this.sizes.resolve(
       this.index.getKey(index),
       this.index.getType(index),
@@ -236,31 +336,15 @@ export class ListMetrics {
   }
 
   /**
-   * Позиции ниже элемента устарели.
-   *
-   * Ключа может не быть в текущих данных — измерение приходит асинхронно и
-   * вполне застаёт элемент уже удалённым. Такой замер всё равно сохраняется на
-   * будущее, а грязным считается весь список: где именно этот элемент окажется,
-   * заранее не известно.
-   */
-  private markDirtyByKey(key: string): void {
-    this.positions.markDirty(this.index.getIndexByKey(key) ?? 0);
-  }
-
-  /**
    * Изменение размера одной строки.
    *
    * Ключа может не быть в текущих данных: измерение доставляется асинхронно и
-   * вполне переживает смену списка. Тогда чинить нечего точечно — раскладка
-   * считается заново целиком.
+   * вполне переживает смену списка. В раскладке такой строки нет, и двигать в
+   * ней нечего: размер запомнен, и строка прочитает его, когда появится.
    */
   private applyResize(index: number | undefined, before: number): void {
-    if (index === undefined) {
-      this.positions.markDirty(0);
+    if (index === undefined) return;
 
-      return;
-    }
-
-    this.positions.resize(index, this.getSize(index) - before);
+    this.positions.resize(index, this.resolveSize(index) - before);
   }
 }

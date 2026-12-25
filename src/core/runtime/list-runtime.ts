@@ -15,9 +15,14 @@ import {
   scrollDebug,
   signed,
 } from "../../debug";
-import type { IAnchorListStickyGeometry, IContainerRequest } from "../../model";
+import type {
+  IAnchorListStickyGeometry,
+  IContainerRequest,
+  IListDataChange,
+} from "../../model";
 import { ContainerPool, ListMetrics, ListStore } from "../../model";
-import { listPerf, perfNow } from "../../perf";
+import type { IListCoverage } from "../../perf";
+import { listPerf, mergeSegments, perfNow } from "../../perf";
 import type {
   AnchorListHighlight,
   IAnchorListHighlightOptions,
@@ -29,6 +34,7 @@ import { EdgeThresholds } from "../edges";
 import type { IAnchorListRange } from "../layout";
 import {
   AnchoredEndSpace,
+  BindBudget,
   collectContainerRequests,
   computeVisibleRange,
   ContainerBinder,
@@ -38,6 +44,7 @@ import {
   isOverrunning,
   isVisibleFirstJump,
   LayoutScheduler,
+  limitNewRequests,
   RenderReadiness,
 } from "../layout";
 import {
@@ -205,6 +212,13 @@ export class ListRuntime<TItem> {
   private readonly stickyPublisher: StickyPublisher;
   private readonly viewability: ViewabilityTracker<TItem>;
   private readonly binder: ContainerBinder;
+  /** Сколько новых строк запаса успевает к кадру; см. {@link BindBudget}. */
+  private readonly budget = new BindBudget(perfNow);
+  /** Кому отдавать нарисованное, пока идёт замер; см. {@link reportCoverage}. */
+  private coverageListener: ((coverage: IListCoverage) => void) | undefined;
+  private coverageScheduled = false;
+  /** Проход, добирающий отложенные строки запаса. */
+  private fillPass: number | undefined;
   private readonly scheduler: LayoutScheduler;
   private readonly contentSize: ContentSize;
   private readonly endSpace: AnchoredEndSpace;
@@ -329,7 +343,10 @@ export class ListRuntime<TItem> {
 
     const adapter = () => this.adapter;
 
-    this.items = new ItemSource({ metrics: this.metrics });
+    this.items = new ItemSource({
+      metrics: this.metrics,
+      shouldAwaitMeasure: change => this.isNearScreen(change),
+    });
     this.scheduler = new LayoutScheduler(() => this.flushLayout());
     this.contentSize = new ContentSize({
       metrics: this.metrics,
@@ -456,6 +473,25 @@ export class ListRuntime<TItem> {
     return undefined;
   }
 
+  /**
+   * Попадут ли строки правки на экран раньше, чем до них дойдёт прокрутка.
+   *
+   * Ниже запаса отрисовки — нет: они лишь удлиняют контент. Выше него — нет,
+   * только если список держит позицию и при смене данных, и при замерах: иначе
+   * контент сдвинется на экран либо сразу, либо позже, когда оценка разойдётся
+   * с замером. Границы запаса — по прежним данным: индексы правки до её начала
+   * те же, а конец считается по ушедшим строкам.
+   */
+  private isNearScreen({ start, removed }: IListDataChange): boolean {
+    if (start > this.range.endBuffered + 1) return false;
+
+    return !(
+      this.props.maintainVisibleContentPositionData &&
+      this.props.maintainVisibleContentPositionSize &&
+      start + removed < this.range.startBuffered
+    );
+  }
+
   /** Привязка к нативному скроллу; вызывается при монтировании списка. */
   setAdapter(adapter: IScrollAdapter | undefined): void {
     this.adapter = adapter;
@@ -507,6 +543,11 @@ export class ListRuntime<TItem> {
     if (this.pool.getBinding(id)?.key !== key) return;
 
     this.setItemSize(key, size);
+  }
+
+  /** Новая строка закоммичена: по ней считается, во что обходится строка. */
+  onItemCommitted(): void {
+    this.budget.onCommit();
   }
 
   /**
@@ -1130,9 +1171,21 @@ export class ListRuntime<TItem> {
     });
   }
 
-  /** Элемент уже в смонтированном диапазоне. */
+  /**
+   * Элемент уже в смонтированном диапазоне.
+   *
+   * По одним границам судить нельзя: запас набирается частями, и строка внутри
+   * них могла ещё не получить контейнер.
+   */
   private isBuffered(index: number): boolean {
-    return index >= this.range.startBuffered && index <= this.range.endBuffered;
+    const key = this.items.getKey(index);
+
+    return (
+      index >= this.range.startBuffered &&
+      index <= this.range.endBuffered &&
+      key !== undefined &&
+      this.pool.getContainerByKey(key) !== undefined
+    );
   }
 
   /** Строки, которые будут видны на смещении после перехода. */
@@ -1445,6 +1498,62 @@ export class ListRuntime<TItem> {
    */
   calculateItemsInView(): void {
     this.store.batch(() => this.calculateItemsInViewNow());
+    if (listPerf.enabled) this.reportCoverage();
+  }
+
+  /** Подписка замера на то, что нарисовано. */
+  setCoverageListener(
+    listener: ((coverage: IListCoverage) => void) | undefined,
+  ): void {
+    this.coverageListener = listener;
+  }
+
+  /**
+   * Отдать замеру отрезки закрытых строк.
+   *
+   * Микрозадачей, а не сразу: сигналы прохода React применяет своей
+   * микрозадачей, поставленной раньше этой, — и только после неё строки
+   * закоммичены. Отдать их сейчас значило бы снова мерить намерение.
+   */
+  private reportCoverage(): void {
+    if (this.coverageListener === undefined || this.coverageScheduled) return;
+
+    this.coverageScheduled = true;
+    queueMicrotask(() => {
+      this.coverageScheduled = false;
+      this.coverageListener?.(this.getCoverage());
+    });
+  }
+
+  private getCoverage(): IListCoverage {
+    const origin = this.getContentOrigin();
+    const rows: { start: number; end: number }[] = [];
+
+    for (let id = 0; id < this.pool.getCount(); id++) {
+      const key = this.pool.getBinding(id)?.key;
+      const index =
+        key === undefined ? undefined : this.metrics.getIndexByKey(key);
+
+      if (key === undefined || index === undefined) continue;
+      // Ждущая замера строка уведена за пределы контента.
+      if (this.metrics.isPending(key)) continue;
+
+      const position = origin + this.metrics.getPosition(index);
+
+      rows.push({
+        // Зазор перед строкой — пустота по замыслу, а не дыра.
+        start: position - this.metrics.getGap(index),
+        end: position + this.metrics.getSize(index),
+      });
+    }
+
+    rows.sort((a, b) => a.start - b.start);
+
+    return {
+      segments: mergeSegments(rows),
+      start: origin,
+      end: origin + this.metrics.getTotalSize(),
+    };
   }
 
   /** Один проход расчёта внутри общей атомарной публикации сигналов. */
@@ -1507,6 +1616,10 @@ export class ListRuntime<TItem> {
     if (this.deferredPass !== undefined) {
       cancelAnimationFrame(this.deferredPass);
       this.deferredPass = undefined;
+    }
+    if (this.fillPass !== undefined) {
+      cancelAnimationFrame(this.fillPass);
+      this.fillPass = undefined;
     }
     if (this.idleTimer !== undefined) {
       clearTimeout(this.idleTimer);
@@ -1822,11 +1935,71 @@ export class ListRuntime<TItem> {
       if (canReuseRequests) listPerf.count("bindCached");
     }
 
-    this.binder.bind({
-      requests,
+    const limited = this.limitRequests(requests, pending, landing);
+
+    if (limited !== requests) this.scheduleFillPass();
+
+    const { changed } = this.binder.bind({
+      requests: limited,
       revision: this.layoutRevision,
       clipTop: viewportTop - clipMargin,
       clipEnd: viewportEnd + clipMargin,
+    });
+
+    let rows = 0;
+
+    for (const { key, previousKey } of changed) {
+      if (previousKey !== key) rows++;
+    }
+    this.budget.onBind(rows);
+  }
+
+  /**
+   * Строки, которые раскладываются этим проходом; остальные ждут следующего.
+   *
+   * До первого показа предела нет: список скрыт, пустоты в нём никто не видит,
+   * а доводке стартовой позиции нужен весь диапазон сразу.
+   */
+  private limitRequests(
+    requests: IContainerRequest[],
+    pending: number[],
+    landing: number[],
+  ): IContainerRequest[] {
+    if (this.store.peek("readyToRender") !== true) return requests;
+
+    return limitNewRequests({
+      requests,
+      ...this.range,
+      direction: this.scrollDirection,
+      limit: this.budget.getLimit(),
+      isBound: key => this.pool.getContainerByKey(key) !== undefined,
+      isRequired: ({ index, stickyEdge }) =>
+        stickyEdge !== null ||
+        pending.includes(index) ||
+        landing.includes(index),
+    });
+  }
+
+  /**
+   * Добрать отложенный запас на следующем кадре.
+   *
+   * Отдельно от прохода по скроллу: тот пропускается, если кадр уже
+   * пересчитан, — а когда список встал, другого прохода может и не быть, и
+   * запас так и остался бы неполным.
+   */
+  private scheduleFillPass(): void {
+    if (this.fillPass !== undefined) return;
+
+    this.fillPass = requestAnimationFrame(() => {
+      this.fillPass = undefined;
+
+      // Замеры применяются в этом же кадре общим проходом: он и доберёт запас,
+      // а проход раньше него показал бы новые размеры без компенсации.
+      if (this.scheduler.isPending()) return;
+
+      listPerf.count("passFill");
+      this.catchUpLiveScroll();
+      this.runScrollPass();
     });
   }
 

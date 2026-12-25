@@ -33,9 +33,23 @@ export interface IAllocationResult {
   changed: IContainerBinding[];
   /** Контейнеры, оставшиеся без элемента. */
   released: number[];
+  /** Ключи строк, ушедших из запроса, но оставшихся на своих местах. */
+  retained: string[];
   /** Сколько контейнеров существует после аллокации. */
   count: number;
 }
+
+/** Индекс строки в текущих данных; undefined — её больше нет. */
+export type LocateItem = (key: string) => number | undefined;
+
+/**
+ * Дальше стольких строк от диапазона строка на месте не остаётся.
+ *
+ * Держать её дороже, чем она того стоит: позиция — сумма размеров всех строк
+ * выше, и ради одной далёкой раскладка досчитывалась бы до неё на каждом
+ * замере.
+ */
+const RETAIN_DISTANCE = 100;
 
 /**
  * Пул контейнеров.
@@ -44,6 +58,14 @@ export interface IAllocationResult {
  * вместо перемонтирования поддерева. Свободный контейнер того же типа
  * предпочтительнее любого другого — попадание по типу означает совпадающую
  * структуру поддерева.
+ *
+ * Строка, ушедшая из диапазона, контейнер не освобождает, а остаётся в нём,
+ * пока он не понадобится другой. Диапазон дышит вместе со скоростью: запас по
+ * ходу движения растёт на броске и сходит на нет к остановке, — и строки,
+ * отрисованные впереди, выгонялись бы на торможении, чтобы на следующем броске
+ * рисоваться заново. То же на развороте. Лишнего при этом не монтируется:
+ * контейнер так и так существует, вопрос лишь в том, пустой он или с готовой
+ * строкой.
  *
  * Прилипающие контейнеры живут отдельно: их держат смонтированными и за
  * пределами видимого диапазона, поэтому под обычные элементы они не уходят.
@@ -59,6 +81,12 @@ export class ContainerPool {
   /** Sticky и обычные контейнеры имеют разную React/Reanimated-структуру. */
   private lastStickyEdgeById = new Map<number, AnchorListStickyEdge | null>();
   private nextId = 0;
+  /**
+   * Строки вне запроса, ещё стоящие в контейнерах: ближние в начале.
+   *
+   * Живёт в пределах одной раздачи: расстояния меряются до её диапазона.
+   */
+  private idle: { key: string; id: number; type: string }[] = [];
 
   /** К какому элементу привязан контейнер; undefined — свободен. */
   getBinding(id: number): IContainerBinding | undefined {
@@ -75,10 +103,18 @@ export class ContainerPool {
     return this.nextId;
   }
 
-  /** Привязать контейнеры к запрошенному набору элементов. */
-  allocate(requests: IContainerRequest[]): IAllocationResult {
+  /**
+   * Привязать контейнеры к запрошенному набору элементов.
+   *
+   * @param locate где строка в текущих данных. Без него строки вне запроса
+   * отпускаются сразу: судить, стоит ли их держать, не по чему.
+   */
+  allocate(
+    requests: IContainerRequest[],
+    locate?: LocateItem,
+  ): IAllocationResult {
     const requestedKeys = new Set(requests.map(request => request.key));
-    const released = this.releaseUnrequested(requestedKeys);
+    const released = this.releaseUnrequested(requestedKeys, requests, locate);
     const changed: IContainerBinding[] = [];
 
     for (const request of requests) {
@@ -112,22 +148,73 @@ export class ContainerPool {
       changed.push(this.bind(request));
     }
 
-    return { changed, released, count: this.nextId };
+    const retained = this.idle.map(({ key }) => key);
+
+    this.idle = [];
+
+    return { changed, released, retained, count: this.nextId };
   }
 
-  private releaseUnrequested(requestedKeys: Set<string>): number[] {
+  private releaseUnrequested(
+    requestedKeys: Set<string>,
+    requests: IContainerRequest[],
+    locate: LocateItem | undefined,
+  ): number[] {
     const released: number[] = [];
+    const idle: { key: string; id: number; type: string; distance: number }[] =
+      [];
+    let first = Infinity;
+    let last = -Infinity;
+
+    // Прилипший якорь держится и далеко за диапазоном — границ он не задаёт.
+    for (const { index, stickyEdge } of requests) {
+      if (stickyEdge !== null) continue;
+      if (index < first) first = index;
+      if (index > last) last = index;
+    }
 
     for (const [key, id] of this.containerByKey) {
       if (requestedKeys.has(key)) continue;
 
-      this.containerByKey.delete(key);
-      this.bindings.delete(id);
+      const { type, stickyEdge } = this.bindings.get(id)!;
+      const index = stickyEdge === null ? locate?.(key) : undefined;
+      const distance =
+        index === undefined ? Infinity : Math.max(first - index, index - last);
+
+      if (distance <= RETAIN_DISTANCE) {
+        idle.push({ key, id, type, distance });
+        continue;
+      }
+
+      this.unbind(key, id);
       this.free.push(id);
       released.push(id);
     }
 
+    this.idle = idle.sort((a, b) => a.distance - b.distance);
+
     return released;
+  }
+
+  private unbind(key: string, id: number): void {
+    this.containerByKey.delete(key);
+    this.bindings.delete(id);
+  }
+
+  /** Забрать контейнер у самой дальней строки вне запроса. */
+  private takeIdle(type?: string): number | undefined {
+    for (let i = this.idle.length - 1; i >= 0; i--) {
+      const row = this.idle[i]!;
+
+      if (type !== undefined && row.type !== type) continue;
+
+      this.idle.splice(i, 1);
+      this.unbind(row.key, row.id);
+
+      return row.id;
+    }
+
+    return undefined;
   }
 
   private bind(request: IContainerRequest): IContainerBinding {
@@ -150,7 +237,8 @@ export class ContainerPool {
   }
 
   /**
-   * Свободный контейнер того же типа, иначе любой свободный, иначе новый.
+   * Контейнер того же типа — свободный или из-под строки вне запроса, иначе
+   * любой из них, иначе новый.
    *
    * Возвращает вместе с номером тип, который в контейнере был: узнать его после
    * выбора уже нельзя — выбор его и перезаписывает, — а диагностике переработки
@@ -173,6 +261,12 @@ export class ContainerPool {
       }
     }
 
+    // Строки вне запроса бывают только обычными: прилипающая отпускается сразу.
+    const canTakeIdle = stickyEdge === null;
+    const sameType = canTakeIdle ? this.takeIdle(type) : undefined;
+
+    if (sameType !== undefined) return { id: sameType, previousType: type };
+
     // Тип можно сменить внутри той же структуры, а sticky-роль — нет: переход
     // между View и Animated.View перемонтировал бы перерабатываемое содержимое.
     let compatibleIndex = -1;
@@ -185,7 +279,9 @@ export class ContainerPool {
     }
     const anyFree =
       compatibleIndex === -1
-        ? undefined
+        ? canTakeIdle
+          ? this.takeIdle()
+          : undefined
         : this.free.splice(compatibleIndex, 1)[0];
 
     if (anyFree !== undefined) {
@@ -208,6 +304,7 @@ export class ContainerPool {
   reset(): void {
     this.bindings.clear();
     this.containerByKey.clear();
+    this.idle = [];
     this.free = [];
     for (let id = 0; id < this.nextId; id++) {
       this.free.push(id);

@@ -13,6 +13,7 @@ const createValue = (store: ListStore): IAnchorListContextValue => ({
     getItemKeyAt: () => undefined,
     setItemSize: () => {},
     setContainerItemSize: () => {},
+    onItemCommitted: () => {},
     isItemSizeFixed: () => false,
     isItemSizeKnown: () => false,
     getKnownItemSize: () => undefined,

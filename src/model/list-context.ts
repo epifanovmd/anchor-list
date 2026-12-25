@@ -1,4 +1,5 @@
-import { createContext, useContext } from "react";
+import type { ReactElement, ReactNode } from "react";
+import { createContext, createElement, useContext, useMemo } from "react";
 import type { SharedValue } from "react-native-reanimated";
 
 import type { IAnchorListStickyConfig } from "../types";
@@ -14,6 +15,8 @@ export interface IAnchorListRuntimeHandle {
   setItemSize: (key: string, size: number) => void;
   /** Принять замер, только пока контейнер всё ещё рисует указанный ключ. */
   setContainerItemSize: (id: number, key: string, size: number) => void;
+  /** Новая строка закоммичена — по этому считается цена строки. */
+  onItemCommitted: () => void;
   /** Фиксированный размер не требует `onLayout` и повторных измерений. */
   isItemSizeFixed: (key: string) => boolean;
   /** Размер известен точно — повторный замер той же строки ничего не уточнит. */
@@ -91,12 +94,51 @@ export interface IAnchorListStickyPinnedIndices {
   end: SharedValue<number>;
 }
 
-const ListContext = createContext<IAnchorListContextValue | null>(null);
+/** Часть контекста, неизменная всю жизнь списка. */
+type StableContextValue = Omit<IAnchorListContextValue, "sticky">;
+
+const ListContext = createContext<StableContextValue | null>(null);
+
+/**
+ * Наборы прилипания — отдельным контекстом.
+ *
+ * Зачем: индексы якорей приложение считает из данных, и новый набор приходит с
+ * каждой их сменой. Лежи он вместе с остальным, каждое новое сообщение и каждое
+ * дописанное слово перерисовывало бы все смонтированные ячейки — контекст
+ * обходит `memo`, — хотя нужен набор одним прилипающим.
+ */
+const ListStickyContext = createContext<IAnchorListStickyConfig[] | null>(null);
 
 /** Раздаёт дереву стор, ядро и общие shared values списка. */
-export const ListContextProvider = ListContext.Provider;
+export const ListContextProvider = ({
+  value,
+  children,
+}: {
+  value: IAnchorListContextValue;
+  children?: ReactNode;
+}): ReactElement => {
+  const {
+    store,
+    runtime,
+    scrollOffset,
+    layout,
+    sticky,
+    stickyPinned,
+    horizontal,
+  } = value;
+  const stable = useMemo(
+    () => ({ store, runtime, scrollOffset, layout, stickyPinned, horizontal }),
+    [store, runtime, scrollOffset, layout, stickyPinned, horizontal],
+  );
 
-const useListContext = (): IAnchorListContextValue => {
+  return createElement(
+    ListContext.Provider,
+    { value: stable },
+    createElement(ListStickyContext.Provider, { value: sticky }, children),
+  );
+};
+
+const useListContext = (): StableContextValue => {
   const value = useContext(ListContext);
 
   if (!value) {
@@ -122,8 +164,15 @@ export const useListLayoutValues = (): IAnchorListLayoutValues =>
   useListContext().layout;
 
 /** Наборы прилипающих элементов, объявленные списком. */
-export const useListSticky = (): IAnchorListStickyConfig[] =>
-  useListContext().sticky;
+export const useListSticky = (): IAnchorListStickyConfig[] => {
+  const value = useContext(ListStickyContext);
+
+  if (!value) {
+    throw new Error("useListSticky: компонент отрисован вне списка");
+  }
+
+  return value;
+};
 
 /** Якоря, уже отрисованные слоем прилипших копий; см. {@link IAnchorListStickyPinnedIndices}. */
 export const useListStickyPinned = (): IAnchorListStickyPinnedIndices =>

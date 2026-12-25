@@ -2464,3 +2464,250 @@ describe("ListRuntime — дальний анимированный перехо
     expect(adapter.scrollToOffset).toHaveBeenCalled();
   });
 });
+
+describe("ListRuntime — новые строки вдали от экрана", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    globalThis.requestAnimationFrame = (callback: FrameRequestCallback) =>
+      setTimeout(() => callback(0), 16) as unknown as number;
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  const measuredOnly = {
+    getFixedItemSize: undefined,
+    maintainVisibleContentPositionData: true,
+    maintainVisibleContentPositionSize: true,
+  };
+
+  const openAt = (
+    offset: number,
+    overrides: Partial<IAnchorListRuntimeProps<IRow>> = {},
+  ) => {
+    const data = rows(1000);
+    const props = { ...measuredOnly, ...overrides };
+    const created = createRuntime(data, props);
+
+    created.runtime.setScroll(offset);
+    jest.advanceTimersByTime(200);
+
+    const { start, end } = created.runtime.getRange();
+
+    // Опорой удержания служит только измеренная строка. Высота равна оценке:
+    // разойдись они, среднее сдвинуло бы экран на строки без замера.
+    for (let index = start; index <= end; index++) {
+      created.runtime.setItemSize(`k${index}`, ITEM_SIZE);
+    }
+    // Вместе со страховкой первого показа: до него позиция не держится.
+    jest.advanceTimersByTime(2000);
+
+    return {
+      ...created,
+      apply: (next: IRow[]) =>
+        created.runtime.setProps({
+          ...createProps(next, props),
+          keyExtractor: KEY,
+        }),
+      data,
+    };
+  };
+  const KEY = (item: IRow) => item.id;
+
+  it("страница, дозагруженная далеко внизу, не монтируется ради замера", () => {
+    const { store, apply, data } = openAt(50000, { keyExtractor: KEY });
+
+    apply([...data, ...rows(20, "new")]);
+
+    expect(boundKeys(store).filter(key => key.startsWith("new"))).toEqual([]);
+  });
+
+  it("история, пришедшая далеко сверху, не монтируется и не сдвигает экран", () => {
+    const { store, runtime, apply, data } = openAt(50000, {
+      keyExtractor: KEY,
+    });
+    const before = runtime.getRange().start;
+
+    apply([...rows(20, "new"), ...data]);
+
+    expect(boundKeys(store).filter(key => key.startsWith("new"))).toEqual([]);
+    expect(runtime.getRange().start).toBe(before + 20);
+  });
+
+  it("без компенсации замеров строки сверху меряются сразу", () => {
+    // Замерь их потом — контент уехал бы под пользователем: держать некому.
+    const { store, apply, data } = openAt(50000, {
+      keyExtractor: KEY,
+      maintainVisibleContentPositionSize: false,
+    });
+
+    apply([...rows(20, "new"), ...data]);
+
+    expect(boundKeys(store)).toContain("new0");
+  });
+
+  it("строка, вставленная на экране, ждёт замера", () => {
+    const { store, runtime, apply, data } = openAt(50000, {
+      keyExtractor: KEY,
+    });
+    const at = runtime.getRange().start + 2;
+
+    apply([...data.slice(0, at), ...rows(1, "new"), ...data.slice(at)]);
+
+    expect(boundKeys(store)).toContain("new0");
+  });
+});
+
+describe("ListRuntime — чат, растущий с двух сторон", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    globalThis.requestAnimationFrame = (callback: FrameRequestCallback) =>
+      setTimeout(() => callback(0), 16) as unknown as number;
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  const heightOf = (id: string) => 60 + ((Number(id.slice(1)) * 37) % 140);
+
+  /**
+   * Стенд с «нативным» слоем: скролл сдвигается компенсацией, смонтированные
+   * строки меряются своей настоящей высотой — как это делают ячейки.
+   */
+  const createChat = (offset: number, drawDistance = 250) => {
+    let from = 1000;
+    let to = 1400;
+    const message = (seq: number): IRow => ({ id: `m${seq}`, size: 0 });
+    let data = Array.from({ length: to - from }, (_, i) => message(from + i));
+    const native = { offset: 0, adjusted: 0 };
+    const overrides = {
+      getFixedItemSize: undefined,
+      keyExtractor: (item: IRow) => item.id,
+      drawDistance,
+      gap: 8,
+      maintainVisibleContentPositionData: true,
+      maintainVisibleContentPositionSize: true,
+    };
+    const { store, runtime, adapter } = createRuntime(data, overrides);
+
+    // Нативный слой применяет компенсацию сам — сдвигом смещения.
+    store.listen("scrollAdjust", value => {
+      const next = value ?? 0;
+
+      native.offset += next - native.adjusted;
+      native.adjusted = next;
+    });
+    (adapter.getOffset as jest.Mock).mockImplementation(() => native.offset);
+
+    const measure = () => {
+      for (const key of boundKeys(store)) {
+        runtime.setItemSize(key, heightOf(key));
+      }
+    };
+    const settle = () => {
+      for (let i = 0; i < 40; i++) {
+        measure();
+        nextFrame();
+      }
+    };
+    const scrollTo = (next: number) => {
+      native.offset = next;
+      runtime.setScroll(next);
+    };
+
+    settle();
+    scrollTo(offset);
+    settle();
+    // Доведённая позиция: у нативного слоя и списка она одна.
+    scrollTo(native.offset);
+    settle();
+
+    return {
+      runtime,
+      settle,
+      scrollTo,
+      native,
+      measure,
+      /** Место видимых строк на экране — то, на что смотрит пользователь. */
+      screen: () => {
+        const { start, end } = runtime.getRange();
+
+        return Array.from({ length: end - start + 1 }, (_, i) => {
+          const key = runtime.getItemKeyAt(start + i)!;
+
+          return {
+            key,
+            top: runtime.getPositionByKey(key)! - native.offset,
+          };
+        });
+      },
+      grow: (above: number, below: number) => {
+        from -= above;
+        to += below;
+        data = [
+          ...Array.from({ length: above }, (_, i) => message(from + i)),
+          ...data,
+          ...Array.from({ length: below }, (_, i) => message(to - below + i)),
+        ];
+        runtime.setProps(createProps(data, overrides));
+      },
+      topOf: (key: string) => runtime.getPositionByKey(key)! - native.offset,
+    };
+  };
+
+  const cases: [string, number, number, number][] = [
+    ["сверху в середине", 20000, 30, 0],
+    ["сверху у самого верха", 300, 20, 0],
+    ["большая страница сверху у верха", 300, 80, 0],
+    ["снизу в середине", 20000, 0, 40],
+    ["с двух сторон в середине", 20000, 30, 30],
+    ["с двух сторон у верха", 300, 30, 30],
+    ["с двух сторон у конца", 41000, 30, 30],
+  ];
+
+  it.each(cases)("%s: видимые строки не двигаются", (_, at, above, below) => {
+    const chat = createChat(at);
+
+    for (let page = 0; page < 5; page++) {
+      const before = chat.screen();
+
+      expect(before.length).toBeGreaterThan(0);
+
+      chat.grow(above, below);
+      // Сразу после правки и на каждом кадре, пока доезжают замеры.
+      for (let frame = 0; frame < 12; frame++) {
+        for (const { key, top } of before) {
+          expect(Math.abs(chat.topOf(key) - top)).toBeLessThanOrEqual(1);
+        }
+        chat.measure();
+        nextFrame();
+      }
+      chat.settle();
+    }
+  });
+
+  it("после вставки вдали прокрутка вверх к новым строкам идёт без прыжков", () => {
+    // Дальние строки встали по среднему: их настоящая высота приходит на
+    // подходе, и держать видимое обязана компенсация замеров.
+    const chat = createChat(3000);
+
+    chat.grow(30, 30);
+    chat.settle();
+
+    for (let step = 0; step < 150; step++) {
+      const before = chat.screen();
+      const moved = Math.min(40, chat.native.offset);
+
+      chat.scrollTo(chat.native.offset - moved);
+      chat.measure();
+      nextFrame();
+      nextFrame();
+
+      for (const { key, top } of before.slice(0, 2)) {
+        expect(Math.abs(chat.topOf(key) - top - moved)).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+});

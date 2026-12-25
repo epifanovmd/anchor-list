@@ -69,7 +69,7 @@ export const formatListPerfReport = ({
       `  диапазон  ${counters.rangeCalc} пересчётов · ${pair(
         stats.rangeMs,
         2,
-      )}мс · слито ${counters.passDeferred}+${counters.passMerged} · без запаса ${
+      )}мс · слито ${counters.passDeferred}+${counters.passMerged} · добор ${counters.passFill} · без запаса ${
         counters.passOverrun
       } · скачков ${counters.passVisibleFirst} · окно ${avg(
         stats.windowItems,
@@ -84,17 +84,30 @@ export const formatListPerfReport = ({
   }
 
   if (counters.rangeCalc > 0) {
-    lines.push(
-      counters.blankFrames > 0
-        ? `  пустоты   ${counters.blankFrames} проходов · ${pair(
-            stats.blankPx,
-            0,
-          )}px · не привязано ${counters.blankAfterBind} · ${pair(
-            stats.blankAfterPx,
-            0,
-          )}px`
-        : `  пустоты   нет`,
-    );
+    const parts: string[] = [];
+
+    if (counters.paintBlankFrames > 0) {
+      parts.push(
+        `${counters.paintBlankFrames} из ${counters.paintFrames} кадров · ${pair(
+          stats.paintBlankPx,
+          0,
+        )}px`,
+      );
+    }
+
+    if (counters.blankFrames > 0) {
+      parts.push(
+        `проходов JS ${counters.blankFrames} · ${pair(
+          stats.blankPx,
+          0,
+        )}px · не привязано ${counters.blankAfterBind} · ${pair(
+          stats.blankAfterPx,
+          0,
+        )}px`,
+      );
+    }
+
+    lines.push(`  пустоты   ${parts.length > 0 ? parts.join(" · ") : "нет"}`);
   }
 
   if (stats.stickyMs.count > 0) {

@@ -12,13 +12,12 @@ import {
   STICKY_OVERLAY_EVENT,
 } from "../debug";
 import { debugClock, debugFlag, logFromWorklet } from "../debug/debug-worklet";
-import { useListSignal } from "../hooks";
+import { useListSignal, useStickyAnchor } from "../hooks";
 import {
   ListItemFrameProvider,
   ListItemKeyProvider,
   POSITION_OUT_OF_VIEW,
   useListHorizontal,
-  useListRuntime,
   useListScrollOffset,
   useListStickyPinned,
 } from "../model";
@@ -40,7 +39,6 @@ interface IAnchorListStickyPinProps extends IAnchorListStickyOverlayProps {
  */
 export const ListStickyPin = memo<IAnchorListStickyPinProps>(
   ({ config, renderItem, extraData }) => {
-    const runtime = useListRuntime();
     const scrollOffset = useListScrollOffset();
     const pinnedIndices = useListStickyPinned();
     const horizontal = useListHorizontal();
@@ -54,24 +52,7 @@ export const ListStickyPin = memo<IAnchorListStickyPinProps>(
     const scrollLength = useListSignal("scrollLength") ?? 0;
     // Геометрия якоря — в координатах элементов, смещение скролла — нативное.
     const contentOrigin = useListSignal("contentOrigin") ?? 0;
-    // Раскладка могла поехать под тем же якорем — геометрию нужно перечитать.
-    const totalSize = useListSignal("totalSize") ?? 0;
-
-    const geometry = useMemo(
-      () => runtime.getStickyGeometry(index),
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      [runtime, index, totalSize],
-    );
-    const item = useMemo(
-      () => runtime.getItemAt(index),
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      [runtime, index, totalSize],
-    );
-    const itemKey = useMemo(
-      () => runtime.getItemKeyAt(index),
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      [runtime, index, totalSize],
-    );
+    const { geometry, item, itemKey } = useStickyAnchor(index);
 
     const { edge } = config;
     const edgeOffset = config.offset;
@@ -186,6 +167,17 @@ export const ListStickyPin = memo<IAnchorListStickyPinProps>(
       };
     }, [config.edge, pinnedIndices, rendered]);
 
+    // Элементом, а не вызовом в разметке: копия перерисовывается и от чужих
+    // причин — сменились границы вьюпорта, поехала геометрия, — а содержимое
+    // её зависит только от самого элемента.
+    const children = useMemo(
+      () =>
+        content !== undefined && rendered >= 0 && itemKey !== undefined
+          ? content({ item, index: rendered, itemKey, type: "", extraData })
+          : null,
+      [content, item, rendered, itemKey, extraData],
+    );
+
     if (content === undefined) return null;
 
     // Узел смонтирован всегда, даже когда прилипшего якоря нет: новый
@@ -196,13 +188,13 @@ export const ListStickyPin = memo<IAnchorListStickyPinProps>(
         style={[getAxisPinStyle(edge, horizontal), style]}
         pointerEvents={"none"}
       >
-        {index >= 0 && geometry !== undefined && itemKey !== undefined ? (
+        {rendered >= 0 && itemKey !== undefined ? (
           // Копия в слое — отдельное поддерево, и ключ ей нужен по той же
           // причине, что и строке внутри контента: якорь меняется на ходу, а
           // узел остаётся тем же.
           <ListItemKeyProvider value={itemKey}>
             <ListItemFrameProvider value={frame}>
-              {content({ item, index, itemKey, type: "", extraData })}
+              {children}
             </ListItemFrameProvider>
           </ListItemKeyProvider>
         ) : null}

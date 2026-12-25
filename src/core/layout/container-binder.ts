@@ -48,6 +48,8 @@ export interface IBindParams {
  * дереву о содержимом ячейки, уходит адресными сигналами именно его номера.
  *
  * Какие проблемы решает:
+ * - **строка, ушедшая из диапазона, остаётся на своём месте**, пока контейнер
+ *   не понадобился другой, — см. {@link ContainerPool};
  * - **освобождённый контейнер уводится за пределы контента**, но только если он
  *   действительно остался без привязки: тот же контейнер мог тут же уйти под
  *   другой элемент, и уводить его тогда нельзя;
@@ -78,7 +80,7 @@ export class ContainerBinder {
     clipTop,
     clipEnd,
   }: IBindParams): IAllocationResult {
-    const { store, pool } = this.options;
+    const { store, pool, metrics } = this.options;
 
     if (
       revision !== undefined &&
@@ -88,7 +90,12 @@ export class ContainerBinder {
       listPerf.count("bindSkipped");
       this.updateClipping(requests, clipTop, clipEnd);
 
-      const cached = { changed: [], released: [], count: pool.getCount() };
+      const cached = {
+        changed: [],
+        released: [],
+        retained: [],
+        count: pool.getCount(),
+      };
 
       if (layoutDebug.enabled) this.reportBind(requests, cached, 0, true);
 
@@ -96,7 +103,9 @@ export class ContainerBinder {
     }
 
     const containersBefore = pool.getCount();
-    const allocation = pool.allocate(requests);
+    const allocation = pool.allocate(requests, key =>
+      metrics.getIndexByKey(key),
+    );
     const { released, count } = allocation;
 
     if (listPerf.enabled) {
@@ -118,6 +127,10 @@ export class ContainerBinder {
       if (id === undefined) continue;
 
       this.publish(id, request, clipTop, clipEnd);
+    }
+
+    for (const key of allocation.retained) {
+      this.publishRetained(key, clipTop, clipEnd);
     }
 
     store.set("numContainers", count);
@@ -268,6 +281,39 @@ export class ContainerBinder {
     if (previousPosition !== placement.position) {
       store.notifyPosition(request.key, placement.position);
     }
+  }
+
+  /**
+   * Место строки, оставшейся в контейнере после ухода из диапазона.
+   *
+   * Только место: раскладка над ней едет, и на прежнем она легла бы поверх
+   * видимых. Индекс и данные не трогаются — перерисовывать содержимое ради
+   * строки за кадром незачем, их донесёт обычная публикация, когда строка
+   * вернётся в диапазон.
+   */
+  private publishRetained(key: string, clipTop: number, clipEnd: number): void {
+    const { store, metrics, pool } = this.options;
+    const id = pool.getContainerByKey(key);
+    const index = metrics.getIndexByKey(key);
+
+    if (id === undefined || index === undefined) return;
+
+    const placement = resolveContainerPlacement({
+      pending: metrics.isPending(key),
+      stickyEdge: null,
+      position: metrics.getPosition(index),
+      size: metrics.getSize(index),
+      viewportTop: clipTop,
+      viewportEnd: clipEnd,
+      pixelRatio: this.options.pixelRatio ?? 1,
+    });
+
+    if (store.peek(`containerPosition${id}`) !== placement.position) {
+      store.set(`containerPosition${id}`, placement.position);
+      store.notifyPosition(key, placement.position);
+    }
+    store.set(`containerItemSize${id}`, placement.size);
+    store.set(`containerClipped${id}`, placement.clipped);
   }
 
   private updateClipping(

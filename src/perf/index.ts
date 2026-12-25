@@ -1,3 +1,4 @@
+export * from "./blank-coverage";
 export * from "./frame-monitor";
 export * from "./list-perf";
 export * from "./list-perf-metrics";

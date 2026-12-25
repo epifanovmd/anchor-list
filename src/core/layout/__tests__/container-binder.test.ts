@@ -188,10 +188,27 @@ describe("ContainerBinder — публикация сигналов", () => {
 });
 
 describe("ContainerBinder — освобождение контейнеров", () => {
-  it("уводит контейнер, оставшийся без элемента", () => {
-    const { store, binder } = createBinder();
+  it("оставляет строку, ушедшую из диапазона, на её месте", () => {
+    const { store, metrics, binder } = createBinder();
 
     bind(binder, [request(0), request(1)]);
+    bind(binder, [request(0)]);
+
+    expect(store.peek("containerPosition1")).toBe(100);
+
+    // Раскладка над ней поехала: на прежнем месте она накрыла бы видимые.
+    metrics.setFixedSize("k0", 250);
+    bind(binder, [request(0)]);
+
+    expect(store.peek("containerPosition1")).toBe(250);
+    expect(store.peek("containerItemSize1")).toBe(100);
+  });
+
+  it("уводит контейнер строки, удалённой из данных", () => {
+    const { store, metrics, binder } = createBinder();
+
+    bind(binder, [request(0), request(1)]);
+    metrics.setItems(["k0"], [""]);
     bind(binder, [request(0)]);
 
     expect(store.peek("containerPosition1")).toBe(POSITION_OUT_OF_VIEW);

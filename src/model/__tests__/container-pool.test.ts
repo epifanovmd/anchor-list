@@ -126,3 +126,88 @@ describe("ContainerPool", () => {
     expect(result.count).toBe(2);
   });
 });
+
+describe("ContainerPool — строки, ушедшие из диапазона", () => {
+  const locateIn =
+    (keys: string[]) =>
+    (key: string): number | undefined => {
+      const index = keys.indexOf(key);
+
+      return index === -1 ? undefined : index;
+    };
+
+  it("оставляет строку на месте, пока её контейнер никому не нужен", () => {
+    const pool = new ContainerPool();
+    const locate = locateIn(["a", "b", "c"]);
+
+    pool.allocate([request(0, "a"), request(1, "b")], locate);
+    const result = pool.allocate([request(1, "b")], locate);
+
+    // Вернись палец назад — строка уже нарисована.
+    expect(result.released).toEqual([]);
+    expect(result.retained).toEqual(["a"]);
+    expect(pool.getContainerByKey("a")).toBe(0);
+  });
+
+  it("под новую строку отдаёт самую дальнюю от диапазона", () => {
+    const pool = new ContainerPool();
+    const locate = locateIn(["a", "b", "c", "d"]);
+
+    pool.allocate([request(0, "a"), request(1, "b"), request(2, "c")], locate);
+    const result = pool.allocate([request(2, "c"), request(3, "d")], locate);
+
+    expect(result.count).toBe(3);
+    expect(pool.getContainerByKey("d")).toBe(0);
+    expect(result.retained).toEqual(["b"]);
+  });
+
+  it("предпочитает строку того же типа, даже если она ближе", () => {
+    const pool = new ContainerPool();
+    const locate = locateIn(["photo", "text", "x", "photo2"]);
+
+    pool.allocate(
+      [request(0, "photo", "photo"), request(1, "text", "text")],
+      locate,
+    );
+    pool.allocate([request(3, "photo2", "photo")], locate);
+
+    expect(pool.getContainerByKey("photo2")).toBe(0);
+    expect(pool.getContainerByKey("text")).toBe(1);
+  });
+
+  it("не держит строку, которой больше нет в данных", () => {
+    const pool = new ContainerPool();
+
+    pool.allocate([request(0, "a"), request(1, "b")], locateIn(["a", "b"]));
+    const result = pool.allocate([request(0, "b")], locateIn(["b"]));
+
+    expect(result.released).toEqual([0]);
+    expect(pool.getContainerByKey("a")).toBeUndefined();
+  });
+
+  it("не держит строку вдали от диапазона", () => {
+    // Позиция такой строки потребовала бы досчитать раскладку до неё на
+    // каждом замере, а вернуться к ней одним движением всё равно нельзя.
+    const pool = new ContainerPool();
+    const locate = (key: string) => Number(key);
+
+    pool.allocate([request(0, "0"), request(1, "1")], locate);
+    const result = pool.allocate([request(5000, "5000")], locate);
+
+    expect(result.retained).toEqual([]);
+    expect(result.released).toHaveLength(2);
+  });
+
+  it("прилипавшую строку отпускает сразу", () => {
+    const pool = new ContainerPool();
+    const locate = locateIn(["a", "b"]);
+
+    pool.allocate(
+      [{ ...request(0, "a"), stickyEdge: "start" }, request(1, "b")],
+      locate,
+    );
+    const result = pool.allocate([request(1, "b")], locate);
+
+    expect(result.released).toEqual([0]);
+  });
+});

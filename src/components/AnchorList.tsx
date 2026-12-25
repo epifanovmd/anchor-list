@@ -25,6 +25,7 @@ import Animated, {
 
 import { createRuntimeProps, ListRuntime } from "../core";
 import {
+  useBlankProbe,
   useEdgeSharedValues,
   useInsetEnd,
   useListScrollHandler,
@@ -306,6 +307,11 @@ const AnchorListInner = <TItem,>(
     [edgeScrollLength, edgeContentOrigin, insetEnd, insetEndLayout.alignOffset],
   );
 
+  const stickyPinned = useMemo(
+    () => ({ start: pinnedStartIndex, end: pinnedEndIndex }),
+    [pinnedStartIndex, pinnedEndIndex],
+  );
+
   const contextValue = useMemo(
     () => ({
       store,
@@ -313,7 +319,7 @@ const AnchorListInner = <TItem,>(
       scrollOffset,
       layout: layoutValues,
       sticky: stickyConfigs,
-      stickyPinned: { start: pinnedStartIndex, end: pinnedEndIndex },
+      stickyPinned,
       horizontal,
     }),
     [
@@ -322,8 +328,7 @@ const AnchorListInner = <TItem,>(
       scrollOffset,
       layoutValues,
       stickyConfigs,
-      pinnedStartIndex,
-      pinnedEndIndex,
+      stickyPinned,
       horizontal,
     ],
   );
@@ -500,6 +505,7 @@ const AnchorListInner = <TItem,>(
     ),
   }));
 
+  const blankProbe = useBlankProbe(runtime);
   const scrollHandler = useListScrollHandler({
     scrollOffset,
     publishedScrollOffset: sharedValues?.scrollOffset,
@@ -514,6 +520,7 @@ const AnchorListInner = <TItem,>(
     onEndDrag: handleScrollEndDrag,
     onMomentumEnd: handleMomentumScrollEnd,
     externalHandlers: scrollHandlers,
+    blankProbe,
   });
 
   const renderItemUntyped = renderItem as (

@@ -105,6 +105,8 @@ export const ListItemContent = memo<IAnchorListItemContentProps>(
       previousKey.current = itemKey;
       previousData.current = itemData;
 
+      if (keyChanged) runtime.onItemCommitted();
+
       if (
         !shouldMeasureOnBind({
           keyChanged,

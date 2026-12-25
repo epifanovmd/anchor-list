@@ -42,6 +42,36 @@ class ListPerf {
   private sink: (report: IListPerfReport, text: string) => void = (_, text) =>
     console.log(text);
 
+  /** Кто копит числа вне JS и отдаёт их к закрытию окна. */
+  private readonly collectors = new Set<() => void>();
+
+  /**
+   * Подключить сборщика: он вызывается перед закрытием каждого окна.
+   *
+   * Нужен тому, что считается на UI-потоке: слать оттуда каждый кадр в JS
+   * значило бы нагружать ровно то, что меряется.
+   *
+   * @returns функция отключения.
+   */
+  addCollector(collect: () => void): () => void {
+    this.collectors.add(collect);
+
+    return () => {
+      this.collectors.delete(collect);
+    };
+  }
+
+  /** Добавить накопленную на стороне величину: сумму, число и максимум. */
+  merge(name: ListPerfStat, count: number, sum: number, max: number): void {
+    if (!this.enabled || count === 0) return;
+
+    const stat = this.window.stats[name];
+
+    stat.count += count;
+    stat.sum += sum;
+    stat.max = Math.max(stat.max, max);
+  }
+
   /** Начать сессию; `label` попадает в каждую строку лога. */
   start(label: string): void {
     if (this.enabled) this.stop();
@@ -139,6 +169,8 @@ class ListPerf {
 
   /** Печать окна и перенос накопленного в итог сессии. */
   private flush(): void {
+    for (const collect of this.collectors) collect();
+
     const frames = this.frameMonitor.take();
     const durationMs = perfNow() - this.windowStartedAt;
     const hasActivity =

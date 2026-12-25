@@ -182,3 +182,204 @@ describe("ItemSource", () => {
     expect(metrics.getTotalSize()).toBe(0);
   });
 });
+
+describe("ItemSource — правка данных на месте", () => {
+  const counting = () => {
+    const calls = { keys: 0 };
+    const keyExtractor = (item: IRow) => {
+      calls.keys++;
+
+      return item.id;
+    };
+
+    return { calls, props: { keyExtractor } };
+  };
+
+  it("дозагрузка разбирает только новые строки", () => {
+    const { source } = createSource();
+    const { calls, props } = counting();
+    const data = rows(1000);
+
+    source.apply(data, props);
+    calls.keys = 0;
+    source.apply([...data, { id: "a" }, { id: "b" }], props);
+
+    // Весь список заново — десятки миллисекунд на каждое сообщение.
+    expect(calls.keys).toBe(2);
+    expect(source.getKey(1001)).toBe("b");
+  });
+
+  it("вставка сверху сдвигает индексы прежних строк", () => {
+    const { metrics, source } = createSource();
+    const { calls, props } = counting();
+    const data = rows(1000);
+
+    source.apply(data, props);
+    calls.keys = 0;
+    source.apply([{ id: "a" }, { id: "b" }, ...data], props);
+
+    expect(calls.keys).toBe(2);
+    expect(metrics.getIndexByKey("k0")).toBe(2);
+    expect(metrics.getIndexByKey("k999")).toBe(1001);
+    expect(metrics.getIndexByKey("b")).toBe(1);
+  });
+
+  it("замечает строку, дописанную в прежний массив на месте", () => {
+    const { source } = createSource();
+    const { props } = counting();
+    const data = rows(3);
+
+    source.apply(data, props);
+    // Частый приём: дописать и передать копию. Сравнение с самим прежним
+    // массивом ничего нового не нашло бы.
+    data.push({ id: "new" });
+    source.apply([...data], props);
+
+    expect(source.getCount()).toBe(4);
+    expect(source.getKey(3)).toBe("new");
+  });
+
+  it("ключ, зависящий от индекса, пересчитывается у сдвинутых строк", () => {
+    const { source } = createSource();
+    const props = {
+      keyExtractor: (_item: IRow, index: number) => `i${index}`,
+    };
+    const data = rows(3);
+
+    source.apply(data, props);
+    source.apply([{ id: "new" }, ...data], props);
+
+    expect(source.getKey(1)).toBe("i1");
+    expect(source.getKey(3)).toBe("i3");
+  });
+
+  it("новая функция извлечения разбирает список целиком", () => {
+    const { source } = createSource();
+    const data = rows(3);
+
+    source.apply(data, extractors);
+    source.apply(data, { keyExtractor: item => `new-${item.id}` });
+
+    expect(source.getKey(0)).toBe("new-k0");
+  });
+
+  it("повторяющийся ключ не теряет адрес, когда один из двух удалён", () => {
+    const { metrics, source } = createSource();
+    const first = { id: "same" };
+    const second = { id: "same" };
+    const other = { id: "other" };
+
+    source.apply([first, other, second], extractors);
+    source.apply([first, other], extractors);
+
+    expect(metrics.getIndexByKey("same")).toBe(0);
+  });
+
+  // Сверка с разбором с нуля: любая последовательность правок обязана привести
+  // к той же раскладке, что и открытие списка сразу на итоговых данных.
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])(
+    "после случайных правок раскладка та же, что с нуля (%i)",
+    seed => {
+      let state = seed * 7919;
+      const random = (limit: number) => {
+        state = (state * 1103515245 + 12345) % 2147483648;
+
+        return Math.floor((state / 2147483648) * limit);
+      };
+      const props = {
+        keyExtractor: (item: IRow) => item.id,
+        getItemType: (item: IRow) => item.kind ?? "",
+        getFixedItemSize: (item: IRow) => item.height,
+        ...(seed % 2 === 0
+          ? {
+              gap: 3,
+              getItemGap: (item: IRow) => (item.id.endsWith("3") ? 11 : 5),
+            }
+          : { gap: 7 }),
+      };
+      const { metrics, source } = createSource();
+      let next = 0;
+      const create = (): IRow => ({
+        id: `r${next++}`,
+        kind: random(2) === 0 ? "a" : "b",
+        height: random(3) === 0 ? undefined : 20 + random(80),
+      });
+      const many = (count: number) => Array.from({ length: count }, create);
+      const measured = new Map<string, number>();
+      let data = many(60);
+
+      source.apply(data, props);
+
+      for (let step = 0; step < 60; step++) {
+        const at = random(data.length + 1);
+        const operation = random(6);
+
+        if (operation === 0) data = [...data, ...many(1 + random(50))];
+        else if (operation === 1) data = [...many(1 + random(50)), ...data];
+        else if (operation === 2) {
+          data = [
+            ...data.slice(0, at),
+            ...many(1 + random(4)),
+            ...data.slice(at),
+          ];
+        } else if (operation === 3) {
+          data = data.filter(
+            (_, index) => index < at || index > at + random(9),
+          );
+        } else if (operation === 4) {
+          data = data.map((row, index) =>
+            index === at ? { ...row, height: 20 + random(80) } : row,
+          );
+        } else {
+          data = [...data].reverse();
+        }
+
+        source.apply(data, props);
+
+        // Позиции спрашиваются посреди правок: недосчитанный хвост и правка
+        // поверх него — отдельный случай.
+        metrics.getPosition(random(data.length + 1));
+        if (random(2) === 0) metrics.getTotalSize();
+
+        const row = data[random(data.length)];
+
+        if (row && row.height === undefined) {
+          const size = 30 + random(60);
+
+          measured.set(row.id, size);
+          metrics.setMeasuredSize(row.id, size);
+        }
+        if (random(3) === 0) metrics.clearPending();
+      }
+
+      metrics.clearPending();
+      // Оценки зависят от истории замеров — сравниваются известные размеры.
+      for (const row of data) {
+        if (row.height !== undefined || measured.has(row.id)) continue;
+        measured.set(row.id, 44);
+        metrics.setMeasuredSize(row.id, 44);
+      }
+
+      const fresh = createSource();
+
+      for (const [key, size] of measured) {
+        fresh.metrics.setMeasuredSize(key, size);
+      }
+      fresh.source.apply(data, props);
+
+      expect(metrics.getTotalSize()).toBeCloseTo(
+        fresh.metrics.getTotalSize(),
+        6,
+      );
+      data.forEach((row, index) => {
+        expect(source.getKey(index)).toBe(row.id);
+        expect(source.getType(index)).toBe(row.kind);
+        expect(metrics.getIndexByKey(row.id)).toBe(index);
+        expect(metrics.getPosition(index)).toBeCloseTo(
+          fresh.metrics.getPosition(index),
+          6,
+        );
+      });
+    },
+  );
+});
