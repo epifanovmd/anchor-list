@@ -2583,11 +2583,12 @@ describe("ListRuntime — новые строки вдали от экрана",
   it("страница, пришедшая вплотную к запасу, не монтируется целиком", () => {
     // Разом смонтированные ради замера три десятка строк — это два-три
     // пропущенных кадра посреди броска. Они выше экрана: запас дойдёт до них сам.
-    const { store, apply, data } = openAt(300, {
+    const { store, runtime, apply, data } = openAt(300, {
       keyExtractor: KEY,
       drawDistance: 400,
     });
 
+    runtime.onGestureBegin();
     apply([...rows(32, "new"), ...data]);
 
     expect(
@@ -2598,12 +2599,13 @@ describe("ListRuntime — новые строки вдали от экрана",
   it("разделитель дня, уехавший вверх, не монтирует всю страницу", () => {
     // Верх куска — дата; с историей того же дня она встаёт выше неё. Правка
     // задевает экран одной строкой, а не тридцатью.
-    const { store, apply, data } = openAt(0, {
+    const { store, runtime, apply, data } = openAt(0, {
       keyExtractor: KEY,
       drawDistance: 100,
       sticky: [{ edge: "start", indices: [0] }],
     });
 
+    runtime.onGestureBegin();
     apply([data[0]!, ...rows(32, "new"), ...data.slice(1)]);
 
     const mounted = boundKeys(store).filter(key => key.startsWith("new"));
@@ -3375,5 +3377,235 @@ describe("ListRuntime — мгновенный переход", () => {
     for (let frame = 0; frame < 12; frame++) nextFrame();
 
     expect(adapter.scrollToOffset).not.toHaveBeenCalled();
+  });
+});
+
+describe("ListRuntime — серия вставок над экраном", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    globalThis.requestAnimationFrame = (callback: FrameRequestCallback) =>
+      setTimeout(() => callback(0), 16) as unknown as number;
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  const HEIGHTS = [56, 84, 120, 68, 160, 92];
+  const heightOf = (id: string) => HEIGHTS[Number(id.slice(1)) % 6]!;
+
+  interface IDevice {
+    ratio: number;
+    shiftStep?: number;
+  }
+
+  /**
+   * Стенд «Компенсация позиции»: список стоит, строки вставляются кнопкой.
+   *
+   * Нативный слой здесь полный: применил сдвиг — прислал событие скролла,
+   * кадром позже, со смещением на сетке экрана.
+   */
+  const createStand = (
+    { ratio, shiftStep }: IDevice,
+    eventDelay: number,
+    options: {
+      offset?: number;
+      props?: Partial<IAnchorListRuntimeProps<IRow>>;
+    } = {},
+  ) => {
+    let next = 10000;
+    let data: IRow[] = Array.from({ length: 60 }, (_, i) => ({
+      id: `m${i}`,
+      size: 0,
+    }));
+    const overrides = {
+      getFixedItemSize: undefined,
+      keyExtractor: (item: IRow) => item.id,
+      estimatedItemSize: 92,
+      drawDistance: 400,
+      gap: 8,
+      maintainVisibleContentPositionData: true,
+      maintainVisibleContentPositionSize: true,
+      pixelRatio: ratio,
+      shiftStep,
+      ...options.props,
+    };
+    const { store, runtime, adapter } = createRuntime(data, overrides);
+    const native = { offset: 0, adjusted: 0 };
+    const grid = (value: number) => Math.round(value * ratio) / ratio;
+    const events: { at: number; offset: number }[] = [];
+    let frame = 0;
+
+    (adapter.getOffset as jest.Mock).mockImplementation(() => native.offset);
+    store.listen("scrollAdjust", value => {
+      native.offset = grid(native.offset + (value ?? 0) - native.adjusted);
+      native.adjusted = value ?? 0;
+      events.push({ at: frame + eventDelay, offset: native.offset });
+    });
+
+    const resized = new Map<string, number>();
+    const measure = () => {
+      for (const key of boundKeys(store)) {
+        runtime.setItemSize(key, grid(resized.get(key) ?? heightOf(key)));
+      }
+    };
+    const step = () => {
+      frame++;
+      while (events.length > 0 && events[0]!.at <= frame) {
+        runtime.setScroll(events.shift()!.offset);
+      }
+      measure();
+      nextFrame();
+    };
+    const run = (frames: number) => {
+      for (let i = 0; i < frames; i++) step();
+    };
+
+    run(60);
+    native.offset = options.offset ?? 2000;
+    runtime.setScroll(native.offset);
+    run(60);
+
+    /** Место строки на экране — по контейнеру, как его видит глаз. */
+    const topOf = (key: string) => {
+      for (let id = 0; id < (store.peek("numContainers") ?? 0); id++) {
+        if (store.peek(`containerItemKey${id}`) === key) {
+          return store.peek(`containerPosition${id}`)! - native.offset;
+        }
+      }
+
+      return NaN;
+    };
+
+    return {
+      run,
+      topOf,
+      native,
+      firstWhole: () => {
+        const { start, end } = runtime.getRange();
+
+        for (let i = start; i <= end; i++) {
+          const key = runtime.getItemKeyAt(i)!;
+
+          if (topOf(key) >= 0) return key;
+        }
+
+        return "";
+      },
+      resizeAbove: (size: number) => {
+        resized.set(runtime.getItemKeyAt(runtime.getRange().start - 1)!, size);
+      },
+      insertAbove: () => {
+        const at = runtime.getRange().start;
+        const added = Array.from({ length: 5 }, () => ({
+          id: `m${next++}`,
+          size: 0,
+        }));
+
+        data = [...data.slice(0, at), ...added, ...data.slice(at)];
+        runtime.setProps(createProps(data, overrides));
+        measure();
+      },
+    };
+  };
+
+  const devices: [string, IDevice][] = [
+    ["iOS", { ratio: 3 }],
+    ["Android", { ratio: 2.625, shiftStep: 1 / 2.625 }],
+  ];
+  const cases = devices.flatMap(([name, device]) =>
+    [1, 2, 4].flatMap(delay =>
+      [1, 3, 8, 20, 40].map(pause => [name, delay, pause, device] as const),
+    ),
+  );
+
+  it.each(cases)(
+    "%s, событие через %i кадр., нажатия через %i: строка стоит",
+    (_, delay, pause, device) => {
+      const stand = createStand(device, delay);
+      const key = stand.firstWhole();
+      const before = stand.topOf(key);
+      const drift: number[] = [];
+
+      for (let tap = 0; tap < 25; tap++) {
+        stand.insertAbove();
+        stand.run(pause);
+        drift.push(Math.round((stand.topOf(key) - before) * 100) / 100);
+      }
+      stand.run(60);
+      drift.push(Math.round((stand.topOf(key) - before) * 100) / 100);
+
+      // Ровно, а не «в пределах пикселя»: в стоящей ленте и пиксель виден
+      // дрожанием.
+      expect(drift.filter(value => !(Math.abs(value) < 0.05))).toEqual([]);
+    },
+  );
+
+  it("сдвигает один раз и точно, а не по оценке с поправкой", () => {
+    // Оценка с поправкой — это два сдвига подряд. На броске второй незаметен, в
+    // стоящей ленте оба видны дрожанием.
+    const stand = createStand({ ratio: 3 }, 1);
+    const seen: number[] = [];
+
+    for (let tap = 0; tap < 4; tap++) {
+      const before = stand.native.adjusted;
+
+      stand.insertAbove();
+      for (let frame = 0; frame < 12; frame++) {
+        stand.run(1);
+        seen.push(stand.native.adjusted);
+      }
+
+      const steps = new Set(seen.filter(value => value !== before));
+
+      // Зазоры новых строк известны сразу, высоты — замером: больше двух
+      // разных положений не бывает.
+      expect(steps.size).toBeLessThanOrEqual(2);
+      expect(Math.max(...seen)).toBe(stand.native.adjusted);
+      seen.length = 0;
+    }
+  });
+
+  describe("компенсация вставки выключена", () => {
+    const props = { maintainVisibleContentPositionData: false };
+
+    it("вставка в самом верху показывает новые строки, а не уезжает от них", () => {
+      // Замер новой строки — часть её появления, а не «изменение размера»:
+      // компенсация размеров держала бы прежнюю строку, хотя вставку просили
+      // не компенсировать.
+      const stand = createStand({ ratio: 3 }, 1, { offset: 0, props });
+
+      for (let tap = 0; tap < 4; tap++) {
+        stand.insertAbove();
+        stand.run(20);
+        expect(stand.native.offset).toBe(0);
+      }
+      expect(stand.topOf("m10015")).toBe(0);
+    });
+
+    it("в середине смещение тоже остаётся прежним", () => {
+      const stand = createStand({ ratio: 3 }, 1, { props });
+      const before = stand.native.offset;
+
+      for (let tap = 0; tap < 4; tap++) {
+        stand.insertAbove();
+        stand.run(20);
+      }
+
+      expect(stand.native.offset).toBe(before);
+    });
+
+    it("рост прежней строки выше экрана по-прежнему компенсируется", () => {
+      const stand = createStand({ ratio: 3 }, 1, { props });
+      const key = stand.firstWhole();
+      const before = stand.topOf(key);
+      const { offset } = stand.native;
+
+      stand.resizeAbove(260);
+      stand.run(20);
+
+      expect(stand.topOf(key)).toBeCloseTo(before, 1);
+      expect(stand.native.offset).toBeGreaterThan(offset);
+    });
   });
 });

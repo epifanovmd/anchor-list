@@ -55,6 +55,7 @@ describe("ListMetrics — пиксельная сетка", () => {
     const metrics = new ListMetrics({
       estimatedItemSize: 72,
       pixelRatio: RATIO,
+      shiftStep: 1 / RATIO,
     });
 
     metrics.setItems(["a", "b", "c", "d"], ["", "", "", ""], [0, 2, 8, 2]);
@@ -66,5 +67,17 @@ describe("ListMetrics — пиксельная сетка", () => {
 
       expect(pixels).toBeCloseTo(Math.round(pixels), 6);
     }
+  });
+
+  it("там, где сдвиг идёт целыми точками, оценка — целая", () => {
+    // iOS: замеры кратны трети точки, а сдвинуть скролл можно только на целую.
+    // Дробная оценка оставляла бы остаток — ленту на пиксель не на месте.
+    const metrics = new ListMetrics({ estimatedItemSize: 72, pixelRatio: 3 });
+
+    metrics.setItems(["a", "b", "c"], ["", "", ""]);
+    metrics.setMeasuredSize("a", 100);
+    metrics.setMeasuredSize("b", 101 + 1 / 3);
+
+    expect(metrics.getSize(2)).toBe(101);
   });
 });

@@ -16,6 +16,13 @@ export interface IAnchorListMetricsOptions {
    * попадали бы между пикселями и при каждом сдвиге округлялись по-новому.
    */
   pixelRatio?: number;
+  /**
+   * Шаг, которым нативный слой сдвигает скролл, в точках; без него — точка.
+   *
+   * Оценки кратны ему: иначе сдвиг на высоту строк, вставших по оценке, не
+   * делился бы на шаг, и остаток был бы виден как сдвиг на пиксель.
+   */
+  shiftStep?: number;
 }
 
 /** Расхождение с посчитанным размером меньше этого — шум сложения дробных. */
@@ -65,9 +72,15 @@ export class ListMetrics {
     estimatedItemSize,
     sizeCache,
     pixelRatio,
+    shiftStep = 1,
   }: IAnchorListMetricsOptions) {
     this.pixelRatio = pixelRatio;
-    this.sizes = new ItemSizes({ estimatedItemSize, sizeCache, pixelRatio });
+    this.sizes = new ItemSizes({
+      estimatedItemSize,
+      sizeCache,
+      // Без сетки экрана шаг не нужен: размеры остаются как есть.
+      pixelRatio: pixelRatio === undefined ? undefined : 1 / shiftStep,
+    });
     this.positions = new PrefixPositions({
       getCount: () => this.index.getCount(),
       getSize: index => this.resolveSize(index),
