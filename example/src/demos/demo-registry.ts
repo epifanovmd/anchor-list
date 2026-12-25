@@ -12,11 +12,13 @@ import { LiveStateDemo } from "./LiveStateDemo";
 import { PinnedAnchorsDemo } from "./PinnedAnchorsDemo";
 import { RestorePositionDemo } from "./RestorePositionDemo";
 import { SizeCacheDemo } from "./SizeCacheDemo";
+import { StreamingDemo } from "./StreamingDemo";
 import { ThroughputDemo } from "./ThroughputDemo";
 
 /** Идентификатор стенда; он же ключ маршрута. */
 export type DemoId =
   | "live-chat"
+  | "streaming"
   | "restore-position"
   | "size-cache"
   | "endless-feed"
@@ -54,6 +56,18 @@ export const DEMOS: IDemoEntry[] = [
       "scrollToKey",
     ],
     screen: LiveChatDemo,
+  },
+  {
+    id: "streaming",
+    title: "Стриминг и размеры",
+    description:
+      "Ответ бота растёт по частям, длинные сообщения раскрываются по нажатию — плавно и без сдвига ленты",
+    covers: [
+      "animateItemResize",
+      "useAnchorListItemReveal",
+      "maintainScrollAtEnd",
+    ],
+    screen: StreamingDemo,
   },
   {
     id: "restore-position",
