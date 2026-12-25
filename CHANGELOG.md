@@ -1,5 +1,22 @@
 # Changelog
 
+# [3.4.0](https://github.com/epifanovmd/anchor-list/compare/v3.3.0...v3.4.0) (2026-12-25)
+
+
+### Bug Fixes
+
+* **layout:** на Android раскрытие сообщения начиналось с кадра назад ([d781296](https://github.com/epifanovmd/anchor-list/commit/d7812969088aff15dcb81d48696ba99e9d01ee92))
+* **mvcp:** лента, вернувшаяся к концу, не доезжала несколько точек ([834f7c4](https://github.com/epifanovmd/anchor-list/commit/834f7c4ae30332bbd994a3ac2998fe341d44f508))
+* **scroll:** анимированный переход едет один раз, без доводки в конце ([49b61d9](https://github.com/epifanovmd/anchor-list/commit/49b61d9829c29d1d0527e5eb0cbe49e5b65ee4b8))
+* **scroll:** возврат к концу посреди ответа не доезжал на строку ([33c08a9](https://github.com/epifanovmd/anchor-list/commit/33c08a97a3434bad123cfa5e3d8e80bc1041e04d))
+* **sticky:** аватар растущего сообщения моргал у нижней кромки ([c552f0f](https://github.com/epifanovmd/anchor-list/commit/c552f0f91fef28feed4562c674373b55a697704f))
+
+
+### Features
+
+* **example:** стенд стриминга и смены размеров ([0863e98](https://github.com/epifanovmd/anchor-list/commit/0863e98144cfc9ffaef66690d5e0f492479121a4))
+* **layout:** плавное изменение размера строк и ответ, растущий по частям ([430019a](https://github.com/epifanovmd/anchor-list/commit/430019a68549df363d12c3779d6b2fbaf0515610))
+
 # [3.3.0](https://github.com/epifanovmd/anchor-list/compare/v3.2.0...v3.3.0) (2026-12-25)
 
 
