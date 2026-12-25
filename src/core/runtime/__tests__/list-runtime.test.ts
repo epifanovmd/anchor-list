@@ -2492,6 +2492,103 @@ describe("ListRuntime — дальний анимированный перехо
     expect(adapter.scrollToEnd).toHaveBeenCalledWith(true);
   });
 
+  describe("через неизмеренные строки", () => {
+    const REAL = 140;
+
+    /** Чат, открытый в середине: ниже экрана ничего ещё не измерено. */
+    const openAt = (index: number) => {
+      const { store, runtime, adapter } = createRuntime(rows(60), {
+        getFixedItemSize: undefined,
+        drawDistance: 200,
+        initialScroll: { type: "index", index },
+        maintainVisibleContentPositionData: true,
+        maintainVisibleContentPositionSize: true,
+      });
+      let offset = 0;
+
+      (adapter.getOffset as jest.Mock).mockImplementation(() => offset);
+      (adapter.scrollToOffset as jest.Mock).mockImplementation(
+        (to: number, animated: boolean) => {
+          if (animated) return;
+          offset = to;
+          setTimeout(() => runtime.setScroll(to), 8);
+        },
+      );
+
+      const run = (frames: number) => {
+        for (let i = 0; i < frames; i++) {
+          for (const key of boundKeys(store)) runtime.setItemSize(key, REAL);
+          nextFrame();
+          runtime.setContentSize(store.peek("totalSize") ?? 0);
+        }
+      };
+      const unmeasured = (from: number) =>
+        Array.from({ length: 60 - from }, (_, i) => `k${from + i}`).filter(
+          key => !runtime.isItemSizeKnown(key),
+        );
+
+      run(60);
+
+      return { store, runtime, adapter, run, unmeasured };
+    };
+
+    it.each([
+      ["близкого", 50],
+      ["далёкого", 5],
+    ])("до %s конца — один ход к точному месту", (_, start) => {
+      // Меряй их по дороге — конец уезжал бы от анимации: лента почти вставала и
+      // ехала второй раз.
+      const list = openAt(start);
+      let left: string[] | undefined;
+
+      (list.adapter.scrollToEnd as jest.Mock).mockImplementation(() => {
+        const from = list.runtime.getRange().start;
+
+        left = list.unmeasured(from);
+      });
+      list.runtime.scrollToEnd(true);
+      list.run(16);
+
+      expect(list.adapter.scrollToEnd).toHaveBeenCalledTimes(1);
+      expect(left).toEqual([]);
+
+      // Путь остаётся смонтированным, пока лента по нему едет.
+      const bound = boundKeys(list.store);
+
+      expect(bound).toContain("k59");
+    });
+
+    it("до строки — тоже", () => {
+      const list = openAt(10);
+
+      list.runtime.scrollToKey({ key: "k18", animated: true });
+      list.run(16);
+
+      const animated = (
+        list.adapter.scrollToOffset as jest.Mock
+      ).mock.calls.filter(call => call[1]);
+
+      expect(animated).toEqual([[list.runtime.getPositionByKey("k18"), true]]);
+      expect(
+        list.unmeasured(0).filter(key => {
+          const index = Number(key.slice(1));
+
+          return index >= 10 && index <= 18;
+        }),
+      ).toEqual([]);
+    });
+
+    it("палец отменяет ход, который ещё не начался", () => {
+      const list = openAt(45);
+
+      list.runtime.scrollToEnd(true);
+      list.runtime.onGestureBegin();
+      list.run(16);
+
+      expect(list.adapter.scrollToEnd).not.toHaveBeenCalled();
+    });
+  });
+
   it("стартовая позиция не теряет замер контента, пришедший посреди пересчёта", () => {
     const { runtime, adapter } = createRuntime(rows(40), {
       getFixedItemSize: undefined,

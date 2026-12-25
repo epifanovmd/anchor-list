@@ -180,6 +180,8 @@ interface ILanding {
   go?: () => void;
   /** Что делать, когда переезд дошёл до экрана: доехать анимацией. */
   then?: () => void;
+  /** Мгновенного переезда нет: измерить путь и сразу ехать анимацией. */
+  isGlide?: boolean;
   frames: number;
   frame?: number;
   /** На каком кадре ушёл переезд, если ждётся продолжение. */
@@ -370,6 +372,8 @@ export class ListRuntime<TItem> {
   private landedLimit = 0;
   private landedTimer: ReturnType<typeof setTimeout> | undefined;
   private landing: ILanding | undefined;
+  /** Ключи строк, через которые лента едет анимацией. */
+  private path: string[] = [];
   private requestCache:
     | {
         start: number;
@@ -1107,6 +1111,7 @@ export class ListRuntime<TItem> {
       this.store.set("velocity", 0);
       this.atRest = true;
       this.visibleFirst = false;
+      if (this.landing === undefined) this.path = [];
       // Запас подрезки снимается вместе с движением: пересчёт нужен, чтобы
       // строки вплотную за кадром снова закрылись своими границами.
       this.calculateItemsInView();
@@ -1225,34 +1230,30 @@ export class ListRuntime<TItem> {
     this.cancelLanding();
     this.releaseLanded();
 
-    const maxScroll = this.store.peek("maxScroll") ?? 0;
-    const near = animated ? this.getNearOffset(maxScroll) : undefined;
+    const getMax = () => this.store.peek("maxScroll") ?? 0;
+    const maxScroll = getMax();
 
-    if (near === undefined) {
-      const indices = animated ? [] : this.getLandingIndices(maxScroll);
-
-      if (
-        indices.some(index => !this.isBuffered(index)) ||
-        (!animated && this.isNativeAnimating())
-      ) {
-        this.startLanding({
-          resolve: () => this.store.peek("maxScroll"),
-          indices,
-          go: () => this.programmatic.toEnd(false),
-        });
-        this.concealLostScreen();
-      } else {
-        this.programmatic.toEnd(animated);
-      }
+    if (animated) {
+      this.glideTo(getMax, () => this.programmatic.toEnd(true));
 
       return;
     }
 
-    this.startLanding({
-      resolve: () => near,
-      indices: this.getLandingIndices(near),
-      then: () => this.programmatic.toEnd(true),
-    });
+    const indices = this.getLandingIndices(maxScroll);
+
+    if (
+      indices.some(index => !this.isBuffered(index)) ||
+      this.isNativeAnimating()
+    ) {
+      this.startLanding({
+        resolve: getMax,
+        indices,
+        go: () => this.programmatic.toEnd(false),
+      });
+      this.concealLostScreen();
+    } else {
+      this.programmatic.toEnd(false);
+    }
   }
 
   /**
@@ -1307,29 +1308,13 @@ export class ListRuntime<TItem> {
     };
 
     if (key !== undefined && animated) {
-      const near = this.getNearOffset(offset);
+      this.cancelLanding();
+      this.releaseLanded();
+      this.glideTo(resolveTarget, () => {
+        const target = resolveTarget();
 
-      if (near !== undefined) {
-        this.cancelLanding();
-        this.releaseLanded();
-        this.startLanding({
-          resolve: () => {
-            const target = resolveTarget();
-
-            return target === undefined
-              ? undefined
-              : (this.getNearOffset(target) ?? target);
-          },
-          indices: this.getLandingIndices(near),
-          then: () => {
-            const target = resolveTarget();
-
-            if (target !== undefined) this.programmatic.toOffset(target, true);
-          },
-        });
-      } else {
-        this.scrollToOffset(offset, true);
-      }
+        if (target !== undefined) this.programmatic.toOffset(target, true);
+      });
     } else {
       const indices = animated ? [] : this.getLandingIndices(offset);
 
@@ -1348,6 +1333,75 @@ export class ListRuntime<TItem> {
     }
 
     if (key !== undefined) this.highlight.request(key, params.highlight);
+  }
+
+  /**
+   * Анимированный переход одним ходом.
+   *
+   * Зачем: строки, измеренные по дороге, двигают и цель, и конец контента.
+   * Анимация доезжала до прежнего места, почти вставала и ехала второй раз, а
+   * накопленный в пути сдвиг отдавался уже после остановки. Поэтому сначала, пока
+   * лента стоит, меряется весь путь — видимый, а не пропущенный мгновенным
+   * переездом, — и только потом уходит одна команда к уже точному месту.
+   *
+   * Измеренный путь остаётся смонтированным до покоя: на ходу монтировать нечего.
+   */
+  private glideTo(resolve: () => number | undefined, go: () => void): void {
+    const target = resolve();
+
+    if (target === undefined) return;
+
+    const near = this.getNearOffset(target);
+    const path = this.getPathIndices(
+      near ?? this.scroll + this.getContentOrigin(),
+      target,
+    );
+    const isMeasured = path.every(index => {
+      const key = this.items.getKey(index);
+
+      return key === undefined || this.metrics.hasMeasured(key);
+    });
+
+    if (near === undefined && isMeasured) {
+      go();
+
+      return;
+    }
+
+    this.startLanding({
+      resolve: () => {
+        const current = resolve();
+
+        return current === undefined
+          ? undefined
+          : (this.getNearOffset(current) ?? current);
+      },
+      indices: path,
+      isGlide: near === undefined,
+      then: go,
+    });
+    // После: новая посадка бросает прежний путь.
+    this.path = path.flatMap(index => this.items.getKey(index) ?? []);
+  }
+
+  /** Строки между двумя смещениями, с запасом отрисовки по краям. */
+  private getPathIndices(from: number, to: number): number[] {
+    const { metrics } = this;
+    const origin = this.getContentOrigin();
+    const margin = this.props.drawDistance;
+    const top = Math.min(from, to) - origin - margin;
+    const bottom = Math.max(from, to) - origin + this.scrollLength + margin;
+    const indices: number[] = [];
+
+    for (
+      let index = metrics.findIndexAtOffset(Math.max(0, top));
+      index < metrics.getCount() && metrics.getPosition(index) < bottom;
+      index++
+    ) {
+      indices.push(index);
+    }
+
+    return indices;
   }
 
   /**
@@ -1445,6 +1499,7 @@ export class ListRuntime<TItem> {
     hold?: boolean;
     go?: () => void;
     then?: () => void;
+    isGlide?: boolean;
   }): void {
     this.cancelLanding();
     this.programmatic.cancel();
@@ -1611,6 +1666,15 @@ export class ListRuntime<TItem> {
         return;
       }
 
+      if (landing.isGlide) {
+        // Замеры применены, а нативный слой узнает о них следующим кадром: ехать
+        // к концу раньше — ехать к прежнему концу.
+        landing.landed = landing.frames;
+        this.scheduleLandingFrame();
+
+        return;
+      }
+
       // Строки цели остаются в запросах до события переезда: снять их раньше
       // значит размонтировать то, на что скролл вот-вот приедет.
       if (landing.go) landing.go();
@@ -1690,6 +1754,7 @@ export class ListRuntime<TItem> {
 
   /** Забыть отложенный переход; строки цели уходят со следующим проходом. */
   private cancelLanding(): void {
+    this.path = [];
     if (!this.landing) return;
 
     this.reveal();
@@ -2498,6 +2563,13 @@ export class ListRuntime<TItem> {
 
     const pending = this.metrics.getPendingIndices();
     const kept = this.resize.getKeptIndices();
+
+    for (const key of this.path) {
+      const index = this.metrics.getIndexByKey(key);
+
+      if (index !== undefined) kept.push(index);
+    }
+
     const landing =
       kept.length > 0
         ? [...(this.landing?.indices ?? NO_INDICES), ...kept]
