@@ -3481,6 +3481,15 @@ describe("ListRuntime — серия вставок над экраном", () =
       run,
       topOf,
       native,
+      /** Палец везёт ленту: `delta` точек за кадр. */
+      fling: (delta: number, frames: number) => {
+        for (let i = 0; i < frames; i++) {
+          native.offset += delta;
+          runtime.setScroll(native.offset);
+          measure();
+          nextFrame();
+        }
+      },
       firstWhole: () => {
         const { start, end } = runtime.getRange();
 
@@ -3564,6 +3573,68 @@ describe("ListRuntime — серия вставок над экраном", () =
       expect(Math.max(...seen)).toBe(stand.native.adjusted);
       seen.length = 0;
     }
+  });
+
+  describe("включена только компенсация вставки", () => {
+    const props = { maintainVisibleContentPositionSize: false };
+
+    it.each(cases)(
+      "%s, событие через %i кадр., нажатия через %i: строка стоит",
+      (_, delay, pause, device) => {
+        // Рост новой строки с нуля до её высоты — часть вставки. Сочти его
+        // изменением размера — и лента уедет на всю высоту вставленного.
+        const stand = createStand(device, delay, { props });
+        const key = stand.firstWhole();
+        const before = stand.topOf(key);
+        const drift: number[] = [];
+
+        for (let tap = 0; tap < 10; tap++) {
+          stand.insertAbove();
+          stand.run(pause);
+          drift.push(Math.round((stand.topOf(key) - before) * 100) / 100);
+        }
+
+        expect(drift.filter(value => !(Math.abs(value) < 0.05))).toEqual([]);
+      },
+    );
+
+    it("в самом верху прежняя строка тоже остаётся на месте", () => {
+      const stand = createStand({ ratio: 3 }, 1, { offset: 0, props });
+
+      for (let tap = 0; tap < 4; tap++) {
+        stand.insertAbove();
+        stand.run(20);
+        expect(stand.topOf("m0")).toBeCloseTo(0, 1);
+      }
+    });
+
+    it.each([120, 450])(
+      "вставка посреди броска в %i точек за кадр не уводит ленту на свою высоту",
+      speed => {
+        // Второй бросок быстрее порога, за которым поправка размера строки
+        // пропускается: на вставку этот пропуск распространяться не должен.
+        const stand = createStand({ ratio: 3 }, 1, { offset: 4500, props });
+
+        stand.fling(-speed, 5);
+        const key = stand.firstWhole();
+        const before = stand.topOf(key);
+
+        stand.insertAbove();
+        stand.fling(-speed, 1);
+
+        expect(stand.topOf(key) - before).toBeCloseTo(speed, 0);
+      },
+    );
+
+    it("рост прежней строки выше экрана не компенсируется", () => {
+      const stand = createStand({ ratio: 3 }, 1, { props });
+      const { offset } = stand.native;
+
+      stand.resizeAbove(260);
+      stand.run(20);
+
+      expect(stand.native.offset).toBe(offset);
+    });
   });
 
   describe("компенсация вставки выключена", () => {

@@ -274,6 +274,11 @@ export class ListMetrics {
     this.applyResize(index, before);
   }
 
+  /** Есть ли элементы, ждущие первого измерения. */
+  hasPending(): boolean {
+    return this.sizes.hasPending();
+  }
+
   /**
    * Индексы ожидающих элементов.
    *

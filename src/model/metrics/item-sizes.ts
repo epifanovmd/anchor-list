@@ -176,6 +176,11 @@ export class ItemSizes {
     return this.pending.has(key);
   }
 
+  /** Есть ли ждущие первого измерения. */
+  hasPending(): boolean {
+    return this.pending.size > 0;
+  }
+
   /** Ключи, ждущие первого измерения. */
   getPendingKeys(): string[] {
     return [...this.pending];

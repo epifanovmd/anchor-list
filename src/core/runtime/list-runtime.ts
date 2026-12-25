@@ -1678,6 +1678,12 @@ export class ListRuntime<TItem> {
    * доставляется в JS асинхронно и вполне может застать контейнер уже под
    * другим элементом — отбрасывать такое измерение нельзя, иначе элемент
    * навсегда останется с оценочным размером, а соседи наползут друг на друга.
+   *
+   * Пока новые строки ждут замера, это ещё вставка, а не изменение размера: до
+   * него они места не занимают, и лента сдвигается только сейчас. Поэтому
+   * компенсировать ли, решает проп данных. Реши проп размеров — и без него
+   * вставка уводила бы ленту на свою высоту, а без пропа данных, наоборот,
+   * удерживалась бы вопреки просьбе.
    */
   setItemSize(key: string, size: number): void {
     if (!this.metrics.willResize(key, size)) return;
@@ -1697,18 +1703,21 @@ export class ListRuntime<TItem> {
     // Порог скорости — про бросок пальцем: там якорь уже не тот, на который
     // смотрел пользователь. На своём переезде смотреть есть на что, и
     // пропускать компенсацию не за чем.
+    // Вставки порог не касается: пропущенная, она уводит ленту на всю свою
+    // высоту, а не на поправку к оценке.
+    const inserting = this.metrics.hasPending();
+    const compensated = inserting
+      ? this.props.maintainVisibleContentPositionData
+      : this.shouldCompensateSize();
     const tooFast =
+      !inserting &&
       !this.programmatic.isActive() &&
       isPastCompensationSpeed(this.velocity.get(), this.scrollLength);
 
     // Пока список скрыт, абсолютная начальная доводка сама учтёт новый размер.
     if (Date.now() < this.landedUntil) this.extendLanded(LANDED_EXTEND_MS);
 
-    if (
-      this.shouldCompensateSize() &&
-      !this.initialScroll.isActive() &&
-      !this.isUncompensatedInsert()
-    ) {
+    if (compensated && !this.initialScroll.isActive()) {
       if (tooFast) {
         listPerf.count("mvcpSkippedFast");
       } else {
@@ -1729,7 +1738,7 @@ export class ListRuntime<TItem> {
           to: size,
           delta: before === undefined ? undefined : signed(size - before),
           velocity: this.velocity.get(),
-          compensated: this.shouldCompensateSize() && !tooFast,
+          compensated: compensated && !tooFast,
         });
       }
     }
@@ -1762,20 +1771,6 @@ export class ListRuntime<TItem> {
     this.layoutRevision++;
 
     this.scheduler.schedule();
-  }
-
-  /**
-   * Меряются строки вставки, которую просили не компенсировать.
-   *
-   * До замера новая строка места не занимает, и её рост с нуля неотличим от
-   * изменения размера. Но это часть вставки: с выключенной компенсацией данных
-   * новые строки обязаны показаться, а не увезти ленту мимо себя.
-   */
-  private isUncompensatedInsert(): boolean {
-    return (
-      !this.props.maintainVisibleContentPositionData &&
-      this.metrics.getPendingIndices().length > 0
-    );
   }
 
   /**
@@ -2196,10 +2191,11 @@ export class ListRuntime<TItem> {
     this.lastFlushAt = Date.now();
     this.metrics.clearPending();
 
-    // По снятому якорю, а не по пропу: на броске замер якорь не снимает, и
-    // проходить через компенсацию не за чем — это стоило бы двух привязок
-    // вместо одной ради сдвига, которого не было.
-    if (this.shouldCompensateSize() && this.mvcp.isArmed()) {
+    // По снятому якорю, а не по пропу: какой из них решает, было
+    // известно лишь до замера — ждущих строк здесь уже нет. И на броске замер
+    // якорь не снимает, и проходить через компенсацию не за чем — это стоило бы
+    // двух привязок вместо одной ради сдвига, которого не было.
+    if (this.mvcp.isArmed()) {
       this.restoreVisiblePosition("размер");
     } else {
       this.catchUpLiveScroll();
