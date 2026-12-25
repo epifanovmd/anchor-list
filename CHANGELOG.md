@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.4.1](https://github.com/epifanovmd/anchor-list/compare/v3.4.0...v3.4.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **scroll:** переход к сообщению на Android изредка не начинался ([620da47](https://github.com/epifanovmd/anchor-list/commit/620da47370a85ff3082dc6c4c8944e5c05df835e))
+* **scroll:** переходы вверх, вниз и к сообщению встают точно на место ([f9b7ead](https://github.com/epifanovmd/anchor-list/commit/f9b7ead3d1bf25449f19f6e7e3ad4b9dbc584865))
+
 # [3.4.0](https://github.com/epifanovmd/anchor-list/compare/v3.3.0...v3.4.0) (2026-12-25)
 
 
