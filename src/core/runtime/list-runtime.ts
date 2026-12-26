@@ -205,6 +205,8 @@ const MIN_DIRECTION_PX = 1;
 const NO_INDICES: number[] = [];
 /** Дольше стольких кадров переход не ждёт замеров своих строк. */
 const LANDING_MAX_FRAMES = 6;
+/** Дольше событие о прыжке не ждём: нативный слой мог его и не прислать, мс. */
+const JUMP_EVENT_MS = 150;
 /** Сколько после подмены данных переход считается её частью, мс. */
 const LOST_SCREEN_MS = 50;
 /** Сколько после перехода строка цели держится на месте при замерах выше, мс. */
@@ -245,6 +247,10 @@ export class ListRuntime<TItem> {
   private readonly resize: ResizeTransition;
   /** Рост принят на подъезде к концу: доехала ли лента, станет ясно в покое. */
   private approachedEnd = false;
+  /** Свойство платформы: пропы обновляются без него. */
+  private readonly clampsEachCommit: boolean;
+  /** Прыжок, событие о котором ещё не пришло. */
+  private jumped: { from: number; to: number; until: number } | undefined;
   /** Смещение и сдвиг, с которыми нативный слой примет ещё не ушедший коммит. */
   private uncommitted: { offset: number; adjust: number } | undefined;
   /** Ленту ведёт жест или его инерция — до первого покоя. */
@@ -398,6 +404,7 @@ export class ListRuntime<TItem> {
 
   constructor(store: ListStore, props: IAnchorListRuntimeProps<TItem>) {
     this.store = store;
+    this.clampsEachCommit = props.clampsEachCommit ?? false;
     this.props = props;
     this.metrics = new ListMetrics({
       estimatedItemSize: props.estimatedItemSize,
@@ -1003,6 +1010,8 @@ export class ListRuntime<TItem> {
     // Событие — уже другая задача: коммит с прошлыми данными ушёл.
     this.uncommitted = undefined;
 
+    if (this.isBeforeJump(offset)) return;
+
     // Событие отправлено до применения компенсации: его смещение уже устарело,
     // и принять его — значит откатить только что сделанный сдвиг. Проверяется
     // до подмены смещения: речь именно об этом событии.
@@ -1182,6 +1191,7 @@ export class ListRuntime<TItem> {
     this.atRest = false;
     this.touching = true;
     this.isDriven = true;
+    this.jumped = undefined;
     this.approachedEnd = false;
     // Нативный слой читает точки снапа, когда палец отпускает экран: к этому
     // моменту они должны быть посчитаны по тому, что измерилось в полёте.
@@ -1641,6 +1651,30 @@ export class ListRuntime<TItem> {
   }
 
   /**
+   * Событие отправлено ещё с прежнего места, до прыжка.
+   *
+   * Ленту до самого прыжка мог двигать отступ или палец, и последнее его событие
+   * приходит уже после. Принятое, оно вернуло бы раскладку назад, а настоящее
+   * следом выглядело бы броском на тысячи точек — с лишними сдвигами и запасом.
+   */
+  private isBeforeJump(offset: number): boolean {
+    const { jumped } = this;
+
+    if (jumped === undefined) return false;
+
+    if (
+      Date.now() < jumped.until &&
+      Math.abs(offset - jumped.from) < Math.abs(offset - jumped.to)
+    ) {
+      return true;
+    }
+
+    this.jumped = undefined;
+
+    return false;
+  }
+
+  /**
    * Перенести раскладку на место прыжка вместе с командой.
    *
    * Событие скролла придёт кадром позже, а замеры новых строк — раньше него.
@@ -1662,6 +1696,11 @@ export class ListRuntime<TItem> {
       this.landing.indices = [...this.landing.indices, ...leaving];
     }
 
+    this.jumped = {
+      from: this.nativeOffset,
+      to: landed,
+      until: Date.now() + JUMP_EVENT_MS,
+    };
     this.scroll = landed - this.getContentOrigin();
     this.nativeOffset = landed;
     this.scrollDirection = 0;
@@ -2276,6 +2315,8 @@ export class ListRuntime<TItem> {
 
     this.heldShift += applied;
     this.layoutRevision++;
+    // В движении о накопленном напомнит покой, а здесь лента уже стоит.
+    if (!this.isMoving()) this.settleHeldShift();
 
     return true;
   }
@@ -2290,7 +2331,7 @@ export class ListRuntime<TItem> {
     const { props } = this;
 
     if (
-      !this.isMoving() ||
+      !(this.isMoving() || this.adapter?.isGliding?.()) ||
       !(
         props.maintainVisibleContentPositionData ||
         props.maintainVisibleContentPositionSize
@@ -2351,7 +2392,11 @@ export class ListRuntime<TItem> {
 
     const live = this.adapter?.getOffset?.();
 
-    if (live === this.settleOffset || live === undefined) {
+    // Пока смещение ставит ход, отдавать ему наперерез нельзя: одна из команд
+    // затёрла бы другую.
+    const isSteady = !this.adapter?.isGliding?.();
+
+    if (isSteady && (live === this.settleOffset || live === undefined)) {
       this.settleOffset = undefined;
       this.releaseHeldShift();
 
@@ -2565,7 +2610,7 @@ export class ListRuntime<TItem> {
   private mergeUncommitted(): void {
     const { uncommitted, store } = this;
 
-    if (uncommitted === undefined) return;
+    if (uncommitted === undefined || this.clampsEachCommit) return;
 
     const adjust = store.peek("scrollAdjust") ?? 0;
     const native =

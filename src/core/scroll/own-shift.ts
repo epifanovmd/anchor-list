@@ -26,3 +26,33 @@ export const isShiftApplied = ({
 
   return Math.abs(scroll - requested - shift) < Math.abs(scroll - requested);
 };
+
+/** Дошедший сдвиг и то, что цель о нём уже знала. */
+export interface ITargetShiftParams {
+  /** Сдвиг, дошедший на этом кадре; ноль — не дошёл. */
+  applied: number;
+  /** Сколько ещё ждём. */
+  pending: number;
+  /** Сдвиг, бывший в пути, когда цель считали: в ней он уже учтён. */
+  known: number;
+}
+
+/**
+ * На сколько подвинуть цель хода и что помнить дальше.
+ *
+ * Worklet. Учтённое помнится, только пока его ждём. Сдвиг, забытый по времени,
+ * обязан забыться и здесь: останься он — следующий, пусть и крошечный, вернул бы
+ * его с обратным знаком, и строка вставала бы мимо цели на его величину.
+ */
+export const resolveTargetShift = ({
+  applied,
+  pending,
+  known,
+}: ITargetShiftParams): { shift: number; known: number } => {
+  "worklet";
+
+  return {
+    shift: applied === 0 ? 0 : applied - known,
+    known: pending === 0 ? 0 : known,
+  };
+};

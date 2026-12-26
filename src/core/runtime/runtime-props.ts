@@ -50,6 +50,12 @@ export interface IAnchorListRuntimeProps<TItem> {
   pixelRatio?: number;
   /** Шаг, которым нативный слой сдвигает скролл, в точках; без него — точка. */
   shiftStep?: number;
+  /**
+   * Нативный слой зажимает смещение после каждого коммита, а не раз на кадр.
+   *
+   * Так делает Android; iOS видит все коммиты одной задачи разом.
+   */
+  clampsEachCommit?: boolean;
   recycleItems?: boolean;
   itemsAreEqual?: (prev: TItem, next: TItem, index: number) => boolean;
 

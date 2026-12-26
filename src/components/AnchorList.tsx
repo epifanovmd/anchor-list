@@ -278,6 +278,7 @@ const AnchorListInner = <TItem,>(
         ...runtimeProps,
         pixelRatio: PixelRatio.get(),
         shiftStep: Platform.OS === "android" ? 1 / PixelRatio.get() : undefined,
+        clampsEachCommit: Platform.OS === "android",
       }),
   );
 
@@ -291,6 +292,7 @@ const AnchorListInner = <TItem,>(
   useEffect(() => {
     runtime.setAdapter({
       holdEnd: glide.hold,
+      isGliding: glide.isBusy,
       // Анимированный ход ведёт сам список: и конец, и отступ в это время могут
       // ехать. Мгновенный прыжок делает нативный слой — он идёт в ряд с
       // раскладкой, которую только что закоммитили.
@@ -301,7 +303,7 @@ const AnchorListInner = <TItem,>(
           return;
         }
 
-        glide.jump(true);
+        glide.jump();
         scrollRef.current?.scrollToEnd({ animated: false });
       },
       scrollToOffset: (offset, animated) => {
@@ -311,7 +313,7 @@ const AnchorListInner = <TItem,>(
           return;
         }
 
-        glide.jump(false);
+        glide.jump(offset);
         scrollRef.current?.scrollTo(
           horizontal
             ? { x: offset, animated: false }

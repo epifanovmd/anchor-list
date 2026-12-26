@@ -47,6 +47,16 @@ describe("pickAnchors", () => {
     expect(anchors[0]).toMatchObject({ key: "k10", index: 10, position: 1000 });
   });
 
+  it("строка, ушедшая за кромку на долю точки, остаётся опорой", () => {
+    // Android округляет смещение до пикселя, и строка, стоящая ровно у верха,
+    // «торчит» над кромкой на 0.3. Держи список следующую — правка верхней
+    // видимой уводила бы её вверх на весь прирост.
+    const metrics = createMetrics();
+
+    expect(pick(metrics, 1000.3).anchors[0]).toMatchObject({ key: "k10" });
+    expect(pick(metrics, 1003).anchors[0]).toMatchObject({ key: "k11" });
+  });
+
   it("запоминает смещение скролла на момент снятия", () => {
     const metrics = createMetrics();
 

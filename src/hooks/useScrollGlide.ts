@@ -11,6 +11,7 @@ import {
   withTiming,
 } from "react-native-reanimated";
 
+import { resolveTargetShift } from "../core/scroll/own-shift";
 import {
   easeGlide,
   easeRetarget,
@@ -72,8 +73,10 @@ export interface IScrollGlide {
   hold: () => void;
   /** Поехать к смещению; без него — к концу контента. */
   start: (target?: number) => void;
-  /** Нативный слой прыгает сам; `atEnd` — прыжок был к концу. */
-  jump: (atEnd: boolean) => void;
+  /** То же, что `isGliding`, для JS: по часам, без вопроса UI-потоку. */
+  isBusy: () => boolean;
+  /** Нативный слой прыгает сам к смещению; без него — к концу. */
+  jump: (target?: number) => void;
 }
 
 /**
@@ -119,6 +122,9 @@ export const useScrollGlide = ({
     undefined,
   );
   const isGliding = useDerivedValue(() => phase.value !== IDLE);
+  /** До этого момента смещение ставит ход. */
+  const busyUntil = useRef(0);
+  const isBusy = useCallback(() => Date.now() < busyUntil.current, []);
 
   const begin = useCallback(
     (to: number) => {
@@ -160,6 +166,23 @@ export const useScrollGlide = ({
     ],
   );
 
+  /** Забрать дошедший сдвиг и подвинуть за ним цель. */
+  const takeShift = useCallback(() => {
+    "worklet";
+
+    const applied = ownShift.take(requested.value);
+    const next = resolveTargetShift({
+      applied,
+      known: knownShift.value,
+      pending: ownShift.pending.value,
+    });
+
+    knownShift.value = next.known;
+    if (target.value !== TO_END) target.value += next.shift;
+
+    return applied;
+  }, [ownShift, requested, knownShift, target]);
+
   useAnimatedReaction(
     () => ({
       phase: phase.value,
@@ -200,17 +223,20 @@ export const useScrollGlide = ({
         else scrollTo(scrollRef, 0, offset, false);
       };
 
-      if (frame.phase === PINNED) move(end);
+      if (frame.phase === PINNED || frame.phase === JUMPED) {
+        // Не просто стоять в стороне: команда отступа, отправленная до прыжка,
+        // на Android доходит после него и возвращала ленту назад.
+        takeShift();
+        move(target.value === TO_END ? end : Math.min(target.value, end));
+      }
       if (frame.phase !== GLIDING) return;
 
       // Свой сдвиг двигает смещение вместе с контентом: начало пути едет с ним.
-      const shift = ownShift.take(requested.value);
+      const shift = takeShift();
 
       if (shift !== 0) {
         from.value += shift;
         requested.value += shift;
-        if (target.value !== TO_END) target.value += shift - knownShift.value;
-        knownShift.value = 0;
         baseAtStart.value += shift;
       }
 
@@ -252,6 +278,7 @@ export const useScrollGlide = ({
   /** Выйти из фазы через время, если в ней ещё стоим. */
   const release = useCallback(
     (current: number, ms: number) => {
+      busyUntil.current = Date.now() + ms;
       holdTimer.current = setTimeout(() => {
         holdTimer.current = undefined;
         runOnUI(() => {
@@ -266,7 +293,7 @@ export const useScrollGlide = ({
 
   /** Встать в фазу на время, если за него не случится ничего другого. */
   const enter = useCallback(
-    (next: number, ms: number) => {
+    (next: number, ms: number, to = TO_END) => {
       clearHold();
       runOnUI(() => {
         "worklet";
@@ -275,10 +302,26 @@ export const useScrollGlide = ({
 
         cancelAnimation(time);
         phase.value = next;
+        if (next === HELD) return;
+
+        ownShift.take();
+        knownShift.value = ownShift.pending.value;
+        target.value = to;
+        requested.value = to === TO_END ? scrollOffset.value : to;
       })();
       release(next, ms);
     },
-    [clearHold, phase, time, release],
+    [
+      clearHold,
+      phase,
+      time,
+      release,
+      ownShift,
+      knownShift,
+      target,
+      requested,
+      scrollOffset,
+    ],
   );
 
   const hold = useCallback(() => enter(HELD, HOLD_MS), [enter]);
@@ -293,14 +336,17 @@ export const useScrollGlide = ({
   );
 
   const jump = useCallback(
-    (atEnd: boolean) => enter(atEnd ? PINNED : JUMPED, JUMP_SETTLE_MS),
+    (to?: number) =>
+      to === undefined
+        ? enter(PINNED, JUMP_SETTLE_MS)
+        : enter(JUMPED, JUMP_SETTLE_MS, Math.max(0, to)),
     [enter],
   );
 
   useEffect(() => clearHold, [clearHold]);
 
   return useMemo(
-    () => ({ isGliding, hold, start, jump }),
-    [isGliding, hold, start, jump],
+    () => ({ isGliding, isBusy, hold, start, jump }),
+    [isGliding, isBusy, hold, start, jump],
   );
 };

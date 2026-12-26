@@ -2733,6 +2733,32 @@ describe("ListRuntime — дальний анимированный перехо
       expect(unknown).toEqual([]);
     });
 
+    it("запоздавшее событие со старого места не возвращает раскладку назад", () => {
+      // Ленту до прыжка двигал отступ: последнее его событие приходит уже после,
+      // и живое смещение UI-потока в этот момент ещё прежнее. Настоящее событие
+      // следом выглядело бы броском на тысячи точек.
+      const list = openAt(50, {}, { eventDelay: 40 });
+      const before = list.runtime.getScroll();
+
+      list.runtime.scrollToKey({ key: "k9" });
+      for (let i = 0; i < 10 && list.runtime.getScroll() === before; i++) {
+        nextFrame();
+      }
+
+      const landed = list.runtime.getScroll();
+
+      expect(landed).toBeLessThan(before - 1000);
+      (list.adapter.getOffset as jest.Mock).mockImplementation(() => before);
+      // В сторону от цели: событие по ходу прыжка отсеяло бы и живое смещение.
+      list.runtime.setScroll(before + 2);
+      expect(list.runtime.getScroll()).toBe(landed);
+
+      // Событие самого прыжка принимается, и дальше верят любому.
+      list.runtime.setScroll(landed);
+      list.runtime.setScroll(before);
+      expect(list.runtime.getScroll()).toBe(before);
+    });
+
     it("ход начинается через два кадра после просьбы", () => {
       // Замер пути виден как задержка отклика на кнопку: лишних кадров в нём
       // быть не должно.
@@ -4034,10 +4060,11 @@ describe("ListRuntime — плавное изменение размера", () 
       change: async (
         next: (current: IRow[]) => IRow[],
         measured: Record<string, number> = {},
+        { isSequential = false } = {},
       ) => {
         for (const key of Object.keys(measured)) sizes.set(key, measured[key]!);
         data = next(data);
-        deferred = true;
+        deferred = !isSequential;
         runtime.setProps(createProps(data, overrides));
         measure();
         await Promise.resolve();
@@ -4109,6 +4136,20 @@ describe("ListRuntime — плавное изменение размера", () 
 
     expect(stand.store.peek(`containerReveal${id}`)).toBe(0);
     expect(stand.store.peek(`containerClipped${id}`)).toBe(false);
+  });
+
+  it("то же на Android: он зажимает смещение после каждого коммита", async () => {
+    // iOS видит удаление и рост разом, а Android применяет их по очереди и между
+    // ними успевает зажать смещение. Поправка для iOS увела бы низ под панель.
+    const stand = createStand({ clampsEachCommit: true });
+
+    await stand.change(
+      current => current.filter(row => row.id !== "m38"),
+      { m36: ROW + 260 },
+      { isSequential: true },
+    );
+
+    expect(stand.topOf("m39") + ROW).toBeCloseTo(SCROLL_LENGTH, 1);
   });
 
   it("правка и удаление соседа одним коммитом: у конца ни дыры, ни нахлёста", async () => {
@@ -4295,6 +4336,48 @@ describe("ListRuntime — плавное изменение размера", () 
 
     expect(stand.store.peek("heldShift")).toBe(0);
     expect(stand.topOf("m39") + ROW).toBeCloseTo(SCROLL_LENGTH, 1);
+  });
+
+  it("накопленный сдвиг ждёт конца хода", async () => {
+    // Лента после прыжка затихла, но смещение ещё ведёт ход. Отданный наперерез
+    // сдвиг он же и затирал: строка вставала мимо цели.
+    const stand = createStand({}, { offset: 1600 });
+    let isGliding = true;
+
+    stand.adapter.isGliding = () => isGliding;
+    stand.scrollBy(10);
+    await stand.resize("m17", ROW + 40);
+    expect(stand.store.peek("heldShift")).toBe(40);
+
+    stand.wait(40);
+    expect(stand.store.peek("heldShift")).toBe(40);
+
+    // Лента уже стоит, а ход ещё держит её: сдвиг и тут принимает раскладка.
+    await stand.resize("m17", ROW + 60);
+    stand.wait(1);
+    expect(stand.store.peek("heldShift")).toBe(60);
+    expect(stand.store.peek("scrollAdjust")).toBe(0);
+
+    isGliding = false;
+    stand.wait(20);
+    expect(stand.store.peek("heldShift")).toBe(0);
+  });
+
+  it("сдвиг, накопленный под ходом в покое, отдаётся без нового события", async () => {
+    // Лента затихла раньше замера: напоминание покоя уже прошло, и сдвиг висел
+    // бы в раскладке до следующего касания.
+    const stand = createStand({}, { offset: 1600 });
+    let isGliding = true;
+
+    stand.adapter.isGliding = () => isGliding;
+    stand.wait(40);
+    await stand.resize("m17", ROW + 40);
+    expect(stand.store.peek("heldShift")).toBe(40);
+
+    isGliding = false;
+    stand.wait(20);
+    expect(stand.store.peek("heldShift")).toBe(0);
+    expect(stand.store.peek("scrollAdjust")).toBe(40);
   });
 
   it("сдвиг, отданный у конца, не применяется дважды", async () => {

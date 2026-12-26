@@ -51,6 +51,16 @@ export interface IAnchorPick {
 const ANCHOR_CANDIDATES = 4;
 
 /**
+ * Насколько строка может уйти за кромку и считаться стоящей у неё, px.
+ *
+ * Смещение приходит округлённым — на Android до физического пикселя, — и строка,
+ * стоящая ровно у верха, оказывалась «за кромкой» на доли точки. Опорой тогда
+ * становилась следующая, и правка верхней видимой уводила её вверх на весь
+ * прирост.
+ */
+const EDGE_TOLERANCE = 1;
+
+/**
  * Выбор опорных элементов перед изменением раскладки.
  *
  * Зачем нужен: удержание позиции держит на месте не «экран», а конкретную
@@ -123,7 +133,7 @@ export const pickAnchors = ({
     }
     if (!isAllowed) continue;
 
-    if (position < scroll) {
+    if (position < scroll - EDGE_TOLERANCE) {
       partial.push({ key, index, position });
       continue;
     }
