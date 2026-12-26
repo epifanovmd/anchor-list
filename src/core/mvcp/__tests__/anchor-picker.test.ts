@@ -211,3 +211,21 @@ describe("resolveAnchor", () => {
     expect(resolveAnchor([], metrics)).toBeUndefined();
   });
 });
+
+describe("pickAnchors — неизмеренные строки", () => {
+  it("запрещённая опорой не становится", () => {
+    const { anchors } = pick(createMetrics(20, false), 1050, {
+      shouldRestorePosition: (index: number) => index !== 11,
+    });
+
+    expect(anchors[0]!.index).toBe(12);
+  });
+
+  it("ждущая замера — тоже: своего места у неё ещё нет", () => {
+    const metrics = createMetrics(20, false);
+
+    metrics.markPending("k11");
+
+    expect(pick(metrics, 1050).anchors[0]!.key).not.toBe("k11");
+  });
+});

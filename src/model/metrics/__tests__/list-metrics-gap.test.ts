@@ -1,4 +1,5 @@
 import { ListMetrics } from "../list-metrics";
+import { createAnchorListSizeCache } from "../size-cache";
 
 const createMetrics = () => new ListMetrics({ estimatedItemSize: 100 });
 
@@ -159,5 +160,118 @@ describe("ListMetrics — пиксельная сетка", () => {
     metrics.setMeasuredSize("b", 101 + 1 / 3);
 
     expect(metrics.getSize(2)).toBe(101);
+  });
+});
+
+describe("ListMetrics — правка на месте равна раскладке с нуля", () => {
+  /** Повторяемая случайность: упавший прогон должен повториться. */
+  const createRandom = (seed: number) => {
+    let state = seed;
+
+    return (limit: number) => {
+      state = (state * 1103515245 + 12345) % 2147483648;
+
+      return Math.floor((state / 2147483648) * limit);
+    };
+  };
+
+  it.each([
+    ["общий зазор", false],
+    ["свой зазор у каждой пары", true],
+  ])("%s: 300 случайных правок и замеров", (_, isOwnGap) => {
+    for (let seed = 1; seed <= 12; seed++) {
+      const random = createRandom(seed);
+      const metrics = createMetrics();
+      const measured = new Map<string, number>();
+      let keys = Array.from({ length: 12 }, (_, i) => `k${i}`);
+      let next = keys.length;
+      let salt = 0;
+      const gapsOf = (list: string[]) =>
+        isOwnGap
+          ? list.map((key, i) =>
+              i === 0 ? 0 : (Number(key.slice(1)) + i + salt) % 7,
+            )
+          : 8 + (salt % 2);
+      const set = (key: string, size: number) => {
+        measured.set(key, size);
+        metrics.setMeasuredSize(key, size);
+      };
+
+      metrics.setItems(
+        keys,
+        keys.map(() => ""),
+        gapsOf(keys),
+      );
+      keys.forEach(key => set(key, 50 + random(100)));
+
+      for (let step = 0; step < 25; step++) {
+        const start = random(keys.length + 1);
+        const removed = Math.min(random(3), keys.length - start);
+        const added = Array.from({ length: random(4) }, () => `k${next++}`);
+
+        // Позиции досчитаны до случайного места: правка обязана это пережить.
+        if (keys.length > 0) metrics.getPosition(random(keys.length));
+        if (random(2)) metrics.getTotalSize();
+        if (random(4) === 0) salt++;
+
+        keys = [
+          ...keys.slice(0, start),
+          ...added,
+          ...keys.slice(start + removed),
+        ];
+        metrics.setItems(
+          keys,
+          keys.map(() => ""),
+          gapsOf(keys),
+          {
+            start,
+            removed,
+            added: added.length,
+          },
+        );
+        added.forEach(key => metrics.markPending(key));
+        if (random(2) && keys.length > 0) metrics.getSize(random(keys.length));
+        added.forEach(key => set(key, 50 + random(100)));
+        if (keys.length > 0) {
+          set(keys[random(keys.length)]!, 50 + random(100));
+        }
+
+        const fresh = createMetrics();
+
+        fresh.setItems(
+          keys,
+          keys.map(() => ""),
+          gapsOf(keys),
+        );
+        keys.forEach(key => fresh.setMeasuredSize(key, measured.get(key)!));
+
+        expect(metrics.getTotalSize()).toBeCloseTo(fresh.getTotalSize(), 6);
+        keys.forEach((_, i) => {
+          expect(metrics.getPosition(i)).toBeCloseTo(fresh.getPosition(i), 6);
+          expect(metrics.getSize(i)).toBe(fresh.getSize(i));
+          expect(metrics.findIndexAtOffset(metrics.getPosition(i) + 1)).toBe(i);
+        });
+      }
+    }
+  });
+
+  it("замер из общего кэша двигает и строки ниже", () => {
+    // Соседний список измерил ту же строку: прочитанный размер новый, а
+    // позиции посчитаны по прежнему — строка легла бы поверх следующей.
+    const sizeCache = createAnchorListSizeCache();
+    const metrics = new ListMetrics({ estimatedItemSize: 100, sizeCache });
+    const other = new ListMetrics({ estimatedItemSize: 100, sizeCache });
+
+    for (const list of [metrics, other]) {
+      list.setItems(["a", "b"], ["", ""], 8);
+      list.setMeasuredSize("a", 100);
+      list.setMeasuredSize("b", 100);
+    }
+    expect(metrics.getPosition(1)).toBe(108);
+    other.setMeasuredSize("a", 160);
+
+    expect(metrics.getSize(0)).toBe(160);
+    expect(metrics.getPosition(1)).toBe(168);
+    expect(metrics.getTotalSize()).toBe(268);
   });
 });

@@ -11,8 +11,11 @@ import { useStickyAnchor } from "../useStickyAnchor";
 
 const setup = () => {
   const store = new ListStore();
-  const item = { id: "day" };
-  const state: { geometry: IAnchorListStickyGeometry } = {
+  const state: {
+    geometry: IAnchorListStickyGeometry;
+    item: { id: string };
+  } = {
+    item: { id: "day" },
     geometry: { position: 100, size: 40, limit: 900 },
   };
   const seen: IStickyAnchor[] = [];
@@ -21,7 +24,7 @@ const setup = () => {
     runtime: {
       // Ядро собирает ответ заново на каждый вопрос.
       getStickyGeometry: () => ({ ...state.geometry }),
-      getItemAt: () => item,
+      getItemAt: () => state.item,
       getItemKeyAt: () => "day",
     },
     sticky: [],
@@ -59,5 +62,39 @@ describe("useStickyAnchor", () => {
 
     expect(seen).toHaveLength(2);
     expect(seen[1]!.geometry?.position).toBe(160);
+  });
+});
+
+describe("useStickyAnchor — что считается новым", () => {
+  it.each([
+    ["размер", { position: 100, size: 60, limit: 900 }],
+    ["предел", { position: 100, size: 40, limit: 700 }],
+  ])("%s якоря", (_, geometry) => {
+    const { store, state, seen } = setup();
+
+    state.geometry = geometry;
+    act(() => store.set("totalSize", 5060));
+
+    expect(seen.at(-1)!.geometry).toEqual(geometry);
+    expect(seen).toHaveLength(2);
+  });
+
+  it("сдвиг слоя перечитывает якорь и при той же высоте контента", () => {
+    const { store, state, seen } = setup();
+
+    state.geometry = { position: 40, size: 40, limit: 840 };
+    act(() => store.set("heldShift", 60));
+
+    expect(seen.at(-1)!.geometry?.position).toBe(40);
+  });
+
+  it("сменился сам элемент — содержимое копии новое, геометрия прежняя", () => {
+    const { store, state, seen } = setup();
+
+    state.item = { id: "edited" };
+    act(() => store.set("totalSize", 5000));
+
+    expect(seen.at(-1)!.item).toBe(state.item);
+    expect(seen.at(-1)!.geometry).toBe(seen[0]!.geometry);
   });
 });

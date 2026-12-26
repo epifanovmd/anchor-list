@@ -235,3 +235,33 @@ describe("useAnchorListItemHighlight", () => {
     }).toThrow("useAnchorListItemHighlight");
   });
 });
+
+describe("useAnchorListItemHighlight — строка, которой досталась чужая ячейка", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("гаснет один раз: дальше гасить нечего", () => {
+    const { withTiming } = require("react-native-reanimated") as {
+      withTiming: jest.Mock;
+    };
+    const store = new ListStore();
+    const cell = renderCell(store, "a");
+
+    highlight(store, "a");
+    cell.rebind("b");
+    withTiming.mockClear();
+    highlight(store, "b", 2);
+    cell.rebind("c");
+    withTiming.mockClear();
+    // Подсветка чужой строки и снятие эту ячейку не трогают.
+    highlight(store, "z", 3);
+    act(() => store.set("highlight", null));
+
+    expect(withTiming).not.toHaveBeenCalled();
+  });
+});

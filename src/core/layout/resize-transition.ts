@@ -177,14 +177,6 @@ export class ResizeTransition {
     }, this.options.getDuration());
   }
 
-  /** Забыть незаконченное: дальше раскладкой распоряжается кто-то другой. */
-  cancel(): void {
-    this.before = undefined;
-    this.grown.clear();
-    if (this.timer === undefined && this.kept.length === 0) return;
-    this.settle();
-  }
-
   dispose(): void {
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = undefined;

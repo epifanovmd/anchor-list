@@ -144,3 +144,40 @@ describe("ContentSize", () => {
     expect(contentSize.get()).toBe(1200);
   });
 });
+
+describe("ContentSize — опоздавшие замеры", () => {
+  it("узнаёт высоту любой из последних раскладок, но не древнюю", () => {
+    const { metrics, contentSize } = createContentSize();
+
+    contentSize.setMeasured(1140);
+    contentSize.onPublished(1000);
+    // Повтор той же высоты истории не вытесняет.
+    for (let i = 0; i < 20; i++) contentSize.onPublished(1000);
+    metrics.setFixedSize("k0", 300);
+    contentSize.onPublished(1200);
+
+    // Замер прошлой раскладки: принятый, он съел бы место под строками.
+    contentSize.setMeasured(1140);
+    expect(contentSize.get()).toBe(1340);
+
+    for (let i = 1; i <= 20; i++) contentSize.onPublished(1200 + i);
+    contentSize.onPublished(1200);
+    metrics.setFixedSize("k0", 100);
+    contentSize.setMeasured(1100);
+    expect(contentSize.get()).toBe(1100);
+  });
+
+  it("опоздавший замер отменяет отложенный: он новее", () => {
+    const { contentSize, state } = createContentSize();
+
+    contentSize.setMeasured(1140);
+    contentSize.onPublished(1000);
+    state.flushPending = true;
+    contentSize.setMeasured(1500);
+    contentSize.setMeasured(1140);
+    state.flushPending = false;
+
+    expect(contentSize.applyDeferred()).toBe(false);
+    expect(contentSize.get()).toBe(1140);
+  });
+});

@@ -8,6 +8,8 @@ import type Animated from "react-native-reanimated";
 import type { AnimatedRef, SharedValue } from "react-native-reanimated";
 import TestRenderer from "react-test-renderer";
 
+import type { IInsetEnd } from "../useInsetEnd";
+
 /**
  * Реакции, заведённые хуком: тест вызывает их сам, кадрами.
  *
@@ -39,7 +41,7 @@ jest.mock("react-native-reanimated", () => ({
 
 // Импорт после мока: модуль тянет Reanimated на верхнем уровне.
 const { useInsetEnd } = require("../useInsetEnd") as {
-  useInsetEnd: (options: Record<string, unknown>) => unknown;
+  useInsetEnd: (options: Record<string, unknown>) => IInsetEnd;
 };
 
 const sharedValue = <T>(value: T) => ({ value }) as SharedValue<T>;
@@ -57,6 +59,9 @@ const setup = (
     horizontal?: boolean;
     /** Лента едет к цели или вот-вот поедет. */
     isGliding?: boolean;
+    /** Короткий контент прижат к концу; число — отступ, учтённый раскладкой. */
+    placedInset?: number;
+    contentHeight?: number;
   } = {},
 ) => {
   mockReactions.length = 0;
@@ -66,22 +71,31 @@ const setup = (
   const scrollOffset = sharedValue(0);
   const revealed = sharedValue(options.revealed ?? false);
   const scrollAdjust = sharedValue(0);
+  const isDragging = sharedValue(false);
+
+  const contentSize = sharedValue(CONTENT);
+  const totalSize = sharedValue(options.contentHeight ?? CONTENT);
+  let result!: IInsetEnd;
 
   // Хук зовётся из дерева: внутри он держит `useMemo`, а тому нужен рендер.
   const Probe = () => {
-    useInsetEnd({
+    result = useInsetEnd({
       insetEnd,
-      alignItemsAtEnd: false,
-      totalSize: sharedValue(CONTENT),
+      alignItemsAtEnd: options.placedInset !== undefined,
+      alignInset:
+        options.placedInset === undefined
+          ? undefined
+          : sharedValue(options.placedInset),
+      totalSize,
       contentOrigin: sharedValue(0),
       footerSize: sharedValue(0),
       anchoredEndSpaceSize: sharedValue(0),
       scrollLength: sharedValue(VIEWPORT),
-      contentSize: sharedValue(CONTENT),
+      contentSize,
       scrollRef: {} as AnimatedRef<Animated.ScrollView>,
       horizontal: options.horizontal ?? false,
       scrollOffset,
-      isDragging: sharedValue(false),
+      isDragging,
       isMomentum: sharedValue(false),
       revealed,
       isGliding: sharedValue(options.isGliding ?? false),
@@ -102,7 +116,25 @@ const setup = (
     }
   };
 
-  return { insetEnd, scrollOffset, revealed, scrollAdjust, frame };
+  /** Пришёл замер контента — и только он. */
+  const settle = () => {
+    const { prepare, react } = mockReactions[1]!;
+
+    react(prepare() as never);
+  };
+
+  return {
+    settle,
+    insetEnd,
+    scrollOffset,
+    revealed,
+    scrollAdjust,
+    isDragging,
+    contentSize,
+    totalSize,
+    result,
+    frame,
+  };
 };
 
 /** Флаг, по которому React считает окружение тестовым. */
@@ -184,6 +216,85 @@ describe("useInsetEnd", () => {
     }
 
     expect(mockScrollTo).not.toHaveBeenCalled();
+  });
+
+  it("короткий чат: трансформу остаётся только ход клавиатуры", () => {
+    // Само прижатие стоит в раскладке. Прибавленное и здесь, оно удвоилось бы.
+    const { insetEnd, result, totalSize, frame } = setup({
+      contentHeight: 200,
+      inset: 40,
+      placedInset: 40,
+    });
+
+    frame();
+    expect(result.alignMotion.value).toBe(0);
+    expect(result.alignOffset.value).toBe(VIEWPORT - 200 - 40);
+
+    insetEnd.value = 240;
+    frame();
+    expect(result.alignMotion.value).toBe(-200);
+
+    // Новое сообщение хода не меняет: иначе на кадр разошлись бы половины.
+    totalSize.value = 250;
+    frame();
+    expect(result.alignMotion.value).toBe(-200);
+  });
+
+  it("контент перерос вьюпорт с клавиатурой — слой встаёт у начала", () => {
+    const { insetEnd, result, frame } = setup({
+      contentHeight: 400,
+      inset: 40,
+      placedInset: 40,
+    });
+
+    frame();
+    insetEnd.value = 240;
+    frame();
+
+    expect(result.alignOffset.value).toBe(0);
+    expect(result.alignMotion.value).toBe(-60);
+  });
+
+  it("место под распорку появилось — остаток добирается вместе со сдвигом", () => {
+    // Нативный слой обрезал запрошенное, а тем временем сверху пришла история.
+    const stand = setup({ revealed: true });
+    const { insetEnd, contentSize, scrollOffset, scrollAdjust } = stand;
+    const { frame, settle } = stand;
+
+    contentSize.value = 1500;
+    scrollOffset.value = 1000;
+    frame();
+    insetEnd.value = 200;
+    frame();
+    expect(mockScrollTo).toHaveBeenLastCalledWith({}, 0, 1200, false);
+    mockScrollTo.mockClear();
+
+    scrollOffset.value = 1190;
+    scrollAdjust.value = 260;
+    scrollOffset.value += 260;
+    contentSize.value = 2000;
+    settle();
+
+    expect(mockScrollTo).toHaveBeenLastCalledWith({}, 0, 1460, false);
+  });
+
+  it("палец забрал ленту — отступ считает от неё, а не от своего прошлого", () => {
+    const { insetEnd, scrollOffset, isDragging, frame } = setup({
+      revealed: true,
+    });
+
+    scrollOffset.value = 1000;
+    frame();
+    insetEnd.value = 50;
+    frame();
+    isDragging.value = true;
+    scrollOffset.value = 700;
+    frame();
+    isDragging.value = false;
+    insetEnd.value = 60;
+    frame();
+
+    expect(mockScrollTo).toHaveBeenLastCalledWith({}, 0, 710, false);
   });
 
   it("не двигает смещение, пока список не показан", () => {

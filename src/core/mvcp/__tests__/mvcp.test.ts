@@ -400,3 +400,50 @@ describe("MaintainVisibleContentPosition — события скролла", () 
     expect(mvcp.isStaleScroll(1000)).toBe(false);
   });
 });
+
+describe("MaintainVisibleContentPosition — опора на конец", () => {
+  it("правка у конца держит низ, и только на один раз", () => {
+    const { metrics, mvcp } = createStand(20, 1500);
+
+    mvcp.capture("размер", true);
+    expect(mvcp.isHoldingEnd()).toBe(true);
+    metrics.setMeasuredSize("k19", 160);
+    expect(mvcp.restore("размер")).toBe(1560);
+    expect(mvcp.isHoldingEnd()).toBe(false);
+
+    // Следующая правка снова держит верх: k15 — первая видимая.
+    mvcp.capture("размер");
+    metrics.setMeasuredSize("k19", 220);
+    expect(mvcp.restore("размер")).toBe(1500);
+  });
+
+  it("посторонняя строка измерилась первой — держится всё равно низ", () => {
+    const { metrics, mvcp } = createStand(20, 1500);
+
+    mvcp.capture("размер");
+    metrics.setMeasuredSize("k2", 130);
+    mvcp.capture("размер", true);
+    metrics.setMeasuredSize("k19", 160);
+
+    expect(mvcp.restore("размер")).toBe(1590);
+  });
+
+  it("сброс забывает и её", () => {
+    const { mvcp } = createStand(20, 1500);
+
+    mvcp.capture("размер", true);
+    mvcp.reset();
+    mvcp.capture("размер");
+
+    expect(mvcp.isHoldingEnd()).toBe(false);
+  });
+
+  it("индекс опоры известен, только пока она снята", () => {
+    const { mvcp } = createStand(20, 1000);
+
+    mvcp.capture("данные");
+    expect(mvcp.getAnchorIndex()).toBe(10);
+    mvcp.restore("данные");
+    expect(mvcp.getAnchorIndex()).toBe(-1);
+  });
+});

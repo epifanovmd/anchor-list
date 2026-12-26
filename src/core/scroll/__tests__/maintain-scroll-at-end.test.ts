@@ -233,3 +233,98 @@ describe("MaintainScrollAtEnd", () => {
     expect(maintain.isActive()).toBe(false);
   });
 });
+
+describe("MaintainScrollAtEnd — сообщения чаще доездов", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    globalThis.requestAnimationFrame = (callback: FrameRequestCallback) =>
+      setTimeout(() => callback(0), 16) as unknown as number;
+    globalThis.cancelAnimationFrame = handle => clearTimeout(handle);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("новое посреди доезда его перенацеливает, а не отменяет", () => {
+    // Во время доезда ленту двигает он сам: смещение и «у конца ли» в этот
+    // момент о намерениях пользователя ничего не говорят.
+    const isTakenAway = jest.fn(() => false);
+    const { adapter, maintain, store } = createMaintain({
+      animated: true,
+      isTakenAway,
+    });
+
+    maintain.run();
+    expect(maintain.isTravelling()).toBe(false);
+    nextFrame();
+    expect(maintain.isTravelling()).toBe(true);
+
+    isTakenAway.mockReturnValue(true);
+    store.set("isWithinMaintainScrollAtEndThreshold", false);
+    maintain.run();
+    // Ждёт кадра, но лента всё ещё едет.
+    expect(maintain.isTravelling()).toBe(true);
+    nextFrame();
+
+    expect(adapter.scrollToEnd).toHaveBeenCalledTimes(2);
+  });
+
+  it("следующий, уже не посреди доезда, жесту уступает", () => {
+    const isTakenAway = jest.fn(() => false);
+    const { adapter, maintain } = createMaintain({
+      animated: true,
+      isTakenAway,
+    });
+
+    maintain.run();
+    nextFrame();
+    maintain.run();
+    nextFrame();
+    jest.advanceTimersByTime(2000);
+    isTakenAway.mockReturnValue(true);
+    maintain.run();
+    nextFrame();
+
+    expect(adapter.scrollToEnd).toHaveBeenCalledTimes(2);
+  });
+
+  it("палец посреди доезда: он кончился и для тех, кто спрашивает", () => {
+    const { maintain } = createMaintain({ animated: true });
+
+    maintain.run();
+    nextFrame();
+    maintain.run();
+    maintain.cancel();
+
+    expect(maintain.isTravelling()).toBe(false);
+    expect(maintain.isActive()).toBe(false);
+  });
+
+  it("замеры не приходят — ждёт недолго и всё равно едет", () => {
+    const { adapter, maintain, store } = createMaintain();
+
+    maintain.setOptions({
+      adapter: () => adapter,
+      animated: false,
+      enabled: true,
+      isLayoutPending: () => true,
+      store,
+    });
+    maintain.run();
+    for (let i = 0; i < 3; i++) nextFrame();
+    expect(adapter.scrollToEnd).not.toHaveBeenCalled();
+    for (let i = 0; i < 40; i++) nextFrame();
+
+    expect(adapter.scrollToEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it("мгновенному доезду придерживать ленту незачем", () => {
+    const { adapter, maintain } = createMaintain();
+
+    adapter.holdEnd = jest.fn();
+    maintain.run();
+
+    expect(adapter.holdEnd).not.toHaveBeenCalled();
+  });
+});

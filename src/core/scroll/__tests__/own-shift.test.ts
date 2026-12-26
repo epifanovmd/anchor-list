@@ -113,3 +113,80 @@ describe("takeOwnShift", () => {
     ).toEqual([0, 0, 0]);
   });
 });
+
+describe("takeOwnShift — сроки", () => {
+  const requested = 1000;
+
+  it("давнее расхождение за сдвиг не принимается", () => {
+    let { state } = takeOwnShift(OWN_SHIFT_IDLE, {
+      adjust: 0,
+      now: 0,
+      requested,
+      scroll: 960,
+    });
+
+    ({ state } = takeOwnShift(state, {
+      adjust: 0,
+      now: 200,
+      requested,
+      scroll: requested,
+    }));
+    expect(
+      takeOwnShift(state, { adjust: -40, now: 216, requested, scroll: 1000 })
+        .shift,
+    ).toBe(0);
+  });
+
+  it("свежее — принимается, сколько бы времени ни прошло до него", () => {
+    const { state } = takeOwnShift(OWN_SHIFT_IDLE, {
+      adjust: 0,
+      now: 5000,
+      requested,
+      scroll: 960,
+    });
+
+    expect(
+      takeOwnShift(state, { adjust: -40, now: 5016, requested, scroll: 1000 })
+        .shift,
+    ).toBe(-40);
+  });
+
+  it("проявившийся после срока чужим движением не считается сдвигом", () => {
+    let { state } = takeOwnShift(OWN_SHIFT_IDLE, {
+      adjust: 40,
+      now: 0,
+      requested,
+      scroll: requested,
+    });
+
+    const late = takeOwnShift(state, {
+      adjust: 40,
+      now: 100,
+      requested,
+      scroll: 1035,
+    });
+
+    expect(late.shift).toBe(0);
+    ({ state } = late);
+    expect(state.pending).toBe(0);
+  });
+
+  it("без своего запроса ждёт от смещения, на котором заметил", () => {
+    const noticed = takeOwnShift(OWN_SHIFT_IDLE, {
+      adjust: 40,
+      now: 0,
+      requested: undefined,
+      scroll: 700,
+    });
+
+    expect(noticed.shift).toBe(0);
+    expect(
+      takeOwnShift(noticed.state, {
+        adjust: 40,
+        now: 16,
+        requested: undefined,
+        scroll: 740,
+      }).shift,
+    ).toBe(40);
+  });
+});

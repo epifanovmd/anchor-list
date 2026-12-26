@@ -14,7 +14,11 @@ import { useListStickyScroll } from "../../model";
 import type { IAnchorListProps } from "../../types";
 
 const mockPlatform = { OS: "ios" };
-const mockNative = { scrollTo: jest.fn(), scrollToEnd: jest.fn() };
+const mockNative = {
+  measure: jest.fn(),
+  scrollTo: jest.fn(),
+  scrollToEnd: jest.fn(),
+};
 const mockGlide = {
   hold: jest.fn(),
   isBusy: jest.fn(() => false),
@@ -27,6 +31,7 @@ const mockInset = {
   alignOffset: { value: 0 },
   spacer: { value: 0 },
 };
+const mockUseScrollGlide = jest.fn((_: Record<string, unknown>) => mockGlide);
 const mockUseInsetEnd = jest.fn((_: Record<string, unknown>) => mockInset);
 
 jest.mock("react-native", () => ({
@@ -63,7 +68,8 @@ jest.mock("react-native-reanimated", () => {
 });
 jest.mock("react-native-worklets", () => ({ scheduleOnRN: () => undefined }));
 jest.mock("../../hooks/useScrollGlide", () => ({
-  useScrollGlide: () => mockGlide,
+  useScrollGlide: (options: Record<string, unknown>) =>
+    mockUseScrollGlide(options),
 }));
 jest.mock("../../hooks/useInsetEnd", () => ({
   useInsetEnd: (options: Record<string, unknown>) => mockUseInsetEnd(options),
@@ -80,7 +86,10 @@ const VIEWPORT = 800;
 /** Внутренности ядра, по которым видно, что ему передал компонент. */
 interface IRuntimeInternals {
   clampsEachCommit: boolean;
-  store: { peek: (name: string) => unknown };
+  store: {
+    peek: (name: string) => unknown;
+    set: (name: string, value: unknown) => void;
+  };
 }
 
 const render = (props: Partial<IAnchorListProps<string>> = {}) => {
@@ -144,9 +153,14 @@ describe("AnchorList", () => {
   });
 
   beforeEach(() => {
+    jest.useFakeTimers();
     jest.clearAllMocks();
     mockPlatform.OS = "ios";
     mockInset.alignMotion.value = 0;
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
   });
 
   describe("команды скролла", () => {
@@ -230,6 +244,48 @@ describe("AnchorList", () => {
     mockPlatform.OS = os;
 
     expect(render().internals.clampsEachCommit).toBe(expected);
+  });
+
+  it.each([
+    ["android", 1 / 3],
+    ["ios", 1],
+  ])("%s: оценки высот кратны шагу нативного сдвига", (os, step) => {
+    // Дробный остаток был виден: вставка сверху сдвигала ленту на пиксель.
+    mockPlatform.OS = os;
+
+    const { internals } = render({
+      data: ["a", "b"],
+      estimatedItemSize: 70.4,
+      getFixedItemSize: undefined,
+    });
+    const total = internals.store.peek("totalSize") as number;
+
+    expect(total / 2).toBeCloseTo(Math.round(70.4 / step) * step, 6);
+  });
+
+  it("ход и отступ узнают о собственном сдвиге списка", () => {
+    const { internals } = render();
+    const { scrollAdjust } = mockUseInsetEnd.mock.calls.at(-1)![0] as {
+      scrollAdjust: SharedValue<number>;
+    };
+
+    act(() => internals.store.set("scrollAdjust", 260));
+
+    expect(scrollAdjust.value).toBe(260);
+    expect(mockUseScrollGlide.mock.calls.at(-1)![0].scrollAdjust).toBe(
+      scrollAdjust,
+    );
+  });
+
+  it("новая точка отсчёта прижатия доходит до UI-потока", () => {
+    const { internals } = render({ alignItemsAtEnd: true });
+    const { alignInset } = mockUseInsetEnd.mock.calls.at(-1)![0] as {
+      alignInset: SharedValue<number>;
+    };
+
+    act(() => internals.store.set("alignInset", 300));
+
+    expect(alignInset.value).toBe(300);
   });
 
   describe("короткий чат у конца", () => {

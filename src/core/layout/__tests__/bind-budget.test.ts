@@ -129,3 +129,48 @@ describe("BindBudget", () => {
     expect(budget.getLimit()).toBe(2);
   });
 });
+
+describe("запас по частям — края", () => {
+  it("стоящая лента набирает запас поровну, начиная с ближних", () => {
+    expect(limitOf({ direction: 0 }).sort((a, b) => a - b)).toEqual(
+      expect.arrayContaining([4, 5, 6, 7, 8, 9, 10]),
+    );
+  });
+
+  it("строка за пределами запаса запрошена не ради него и нужна сразу", () => {
+    expect(limitOf({ startBuffered: 2, endBuffered: 14, limit: 6 })).toEqual(
+      expect.arrayContaining([0, 1, 15, 19]),
+    );
+  });
+
+  it("новая цена сглаживается с прежней, а не заменяет её", () => {
+    const clock = { now: 0 };
+    const budget = new BindBudget(() => clock.now);
+    const measure = (rows: number, ms: number) => {
+      clock.now += 100;
+      budget.onBind(rows);
+      clock.now += ms;
+      budget.onCommit();
+    };
+
+    measure(1, 1);
+    // Одна тяжёлая строка не должна обрушить предел: 1 → 1.7 мс, не 3.3.
+    measure(1, 1 + 7 / 3);
+    expect(budget.getLimit()).toBe(4);
+  });
+
+  it("проход без новых строк прежнюю пачку не портит", () => {
+    const clock = { now: 100 };
+    const budget = new BindBudget(() => clock.now);
+
+    budget.onBind(4);
+    clock.now = 108;
+    budget.onCommit();
+    clock.now = 200;
+    budget.onBind(0);
+    clock.now = 300;
+    budget.onCommit();
+
+    expect(budget.getLimit()).toBe(4);
+  });
+});

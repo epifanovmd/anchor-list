@@ -383,3 +383,65 @@ describe("ItemSource — правка данных на месте", () => {
     },
   );
 });
+
+describe("ItemSource — правка по частям равна полному разбору", () => {
+  interface IItem {
+    id: string;
+  }
+
+  const read = (metrics: ListMetrics) =>
+    Array.from({ length: metrics.getCount() }, (_, index) => [
+      metrics.getKey(index),
+      metrics.getPosition(index),
+      metrics.getSize(index),
+    ]);
+
+  it.each([
+    ["тип", "getItemType", (_: IItem, index: number) => `t${index % 3}`],
+    [
+      "объявленный размер",
+      "getFixedItemSize",
+      (_: IItem, index: number) => 10 + index,
+    ],
+  ])("%s от индекса пересчитывается у сдвинутых строк", (_, name, extract) => {
+    const extractors = {
+      keyExtractor: (item: IItem) => item.id,
+      [name]: extract,
+    };
+    const tail = ["a", "b", "c"].map(id => ({ id }));
+    const metrics = new ListMetrics({ estimatedItemSize: 50 });
+    const source = new ItemSource<IItem>({ metrics });
+
+    source.apply(tail, extractors);
+    source.apply([{ id: "new" }, ...tail], extractors);
+
+    const fresh = new ListMetrics({ estimatedItemSize: 50 });
+    const full = new ItemSource<IItem>({ metrics: fresh });
+
+    full.apply([{ id: "new" }, ...tail], extractors);
+    metrics.clearPending();
+    expect(read(metrics)).toEqual(read(fresh));
+    expect([0, 1, 2, 3].map(index => source.getType(index))).toEqual(
+      [0, 1, 2, 3].map(index => full.getType(index)),
+    );
+  });
+
+  it.each(["getItemType", "getFixedItemSize"])(
+    "сменилась %s — список разбирается целиком",
+    name => {
+      const metrics = new ListMetrics({ estimatedItemSize: 50 });
+      const source = new ItemSource<IItem>({ metrics });
+      const data = ["a", "b"].map(id => ({ id }));
+      const keyExtractor = (item: IItem) => item.id;
+      const make = (value: number) =>
+        name === "getItemType" ? () => `t${value}` : () => value;
+
+      source.apply(data, { keyExtractor, [name]: make(10) });
+      source.apply(data, { keyExtractor, [name]: make(20) });
+
+      expect(
+        name === "getItemType" ? source.getType(0) : metrics.getSize(0),
+      ).toBe(name === "getItemType" ? "t20" : 20);
+    },
+  );
+});

@@ -320,6 +320,125 @@ describe("useScrollGlide", () => {
     expect(run(400).at(-1)).toBe(660);
   });
 
+  it("сдвиг, случившийся до хода, в пути не учитывается второй раз", () => {
+    const { glide, react, run, scrollAdjust, scrollOffset } = setup();
+
+    react();
+    scrollAdjust.value = 100;
+    scrollOffset.value += 100;
+    react();
+    glide.start(400);
+
+    expect(run(400).at(-1)).toBe(400);
+  });
+
+  it("сдвиг, бывший в пути на старте, в цели уже учтён", () => {
+    // Цель считали по новой раскладке, а нативный слой сдвигает ленту кадром
+    // позже: прибавленный к цели, сдвиг увёл бы строку на свою величину.
+    const { glide, react, run, scrollAdjust, scrollOffset } = setup();
+
+    react();
+    scrollAdjust.value = 260;
+    glide.start(660);
+    scrollOffset.value += 260;
+
+    expect(run(400).at(-1)).toBe(660);
+  });
+
+  it("сдвиг на ходу к концу — не новая цель: ход не начинается заново", () => {
+    const { glide, run, scrollAdjust, scrollOffset, totalSize } = setup();
+
+    glide.start();
+
+    const before = run(160).at(-1)!;
+
+    totalSize.value = CONTENT + 260;
+    scrollAdjust.value = 260;
+    scrollOffset.value += 260;
+
+    const path = run(160);
+
+    // Место на экране не дёрнулось, и доехал он в срок.
+    expect(path[0]! - before - 260).toBeLessThan(80);
+    expect(path[0]! - before - 260).toBeGreaterThanOrEqual(0);
+    expect(path.at(-1)).toBe(END + 260);
+  });
+
+  it("сдвиг после прыжка не отрывает ленту от строки", () => {
+    const { glide, run, scrollAdjust, scrollOffset } = setup();
+
+    glide.jump(300);
+    run(FRAME_MS * 2);
+    scrollAdjust.value = 50;
+    scrollOffset.value += 50;
+
+    expect(run(FRAME_MS * 3)).toEqual([350, 350, 350]);
+  });
+
+  it("сдвиг до прыжка к прыжку не прибавляется", () => {
+    const { glide, react, run, scrollAdjust, scrollOffset } = setup();
+
+    react();
+    scrollAdjust.value = 50;
+    scrollOffset.value += 50;
+    glide.jump(300);
+
+    expect(run(FRAME_MS * 3)).toEqual([300, 300, 300]);
+  });
+
+  it("новая цель посреди хода: едет дальше с того же места", () => {
+    const { glide, run } = setup();
+
+    glide.start();
+
+    const before = run(160).at(-1)!;
+
+    glide.start(300);
+
+    const path = run(400);
+
+    expect(Math.abs(path[0]! - before)).toBeLessThan(150);
+    // Разгоняться заново незачем: первый шаг длиннее следующих.
+    expect(Math.abs(path[0]! - before)).toBeGreaterThan(
+      Math.abs(path[1]! - path[0]!),
+    );
+    expect(path.at(-1)).toBe(300);
+  });
+
+  it("доехав до строки, держит её, пока едет клавиатура, и отпускает", () => {
+    const { glide, run, scrollOffset } = setup();
+
+    glide.start(400);
+    run(340);
+    scrollOffset.value = 430;
+    expect(run(FRAME_MS)).toEqual([400]);
+    expect(glide.isBusy()).toBe(true);
+
+    run(400);
+    expect(glide.isGliding.value).toBe(false);
+    expect(glide.isBusy()).toBe(false);
+  });
+
+  it("цель ниже конца контента — встаёт у конца", () => {
+    const { glide, run } = setup();
+
+    glide.start(END + 500);
+
+    expect(run(400).at(-1)).toBe(END);
+  });
+
+  it("новый ход не обрывается часами прежнего прыжка", () => {
+    const { glide, run } = setup();
+
+    glide.jump(300);
+    run(200);
+    glide.jump(500);
+    run(160);
+
+    // Первый прыжок отпустил бы ленту через 300 мс после себя.
+    expect(glide.isGliding.value).toBe(true);
+  });
+
   it("в горизонтальном списке едет по X", () => {
     const { glide, run } = setup({ horizontal: true });
 
