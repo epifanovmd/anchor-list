@@ -1,72 +1,82 @@
 import type { FC, ReactNode } from "react";
-import { memo } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { memo, useCallback, useState } from "react";
+import { Keyboard, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { IconButton } from "./IconButton";
+import { SettingsSheet } from "./SettingsSheet";
+import { SlidersIcon } from "./SlidersIcon";
 import { useTheme } from "./theme";
 import { Txt } from "./Txt";
 
 interface IScreenProps {
   title: string;
-  /** Кнопка возврата; на витрине её нет. */
-  onBack?: () => void;
+  onBack: () => void;
+  /** Настройки стенда; открываются кнопкой в заголовке. */
+  settings?: ReactNode;
   children: ReactNode;
 }
 
 /**
- * Экран стенда: заголовок и содержимое под ним.
+ * Экран стенда: заголовок, содержимое и лист настроек поверх.
+ *
+ * Настройки убраны из потока: список обязан занимать почти весь экран, иначе
+ * стенд проверяет не тот размер вьюпорта, что будет в приложении.
  *
  * Верхний отступ берётся из safe area, а не из константы: вырез и статус-бар
  * отличаются между устройствами, а заголовок обязан оказаться под ними на любом.
  */
-export const Screen: FC<IScreenProps> = memo(({ title, onBack, children }) => {
-  const { palette } = useTheme();
-  const insets = useSafeAreaInsets();
+export const Screen: FC<IScreenProps> = memo(
+  ({ title, onBack, settings, children }) => {
+    const { palette } = useTheme();
+    const insets = useSafeAreaInsets();
+    const [isOpen, setOpen] = useState(false);
 
-  return (
-    <View style={[ss.screen, { backgroundColor: palette.background }]}>
-      <View
-        style={[
-          ss.bar,
-          {
-            backgroundColor: palette.surface,
-            borderBottomColor: palette.border,
-            paddingTop: insets.top + 10,
-          },
-        ]}
-      >
-        {/* Боковые слоты одинаковой ширины: заголовок между ними встаёт по
-            центру экрана, а не по центру остатка. Правый пустой и нужен только
-            ради этой симметрии. */}
-        <View style={ss.side}>
-          {onBack ? (
-            <Pressable
-              onPress={onBack}
-              hitSlop={16}
-              accessibilityRole={"button"}
-              accessibilityLabel={"Назад"}
-            >
-              <Txt
-                role={"title"}
-                style={[ss.chevron, { color: palette.accent }]}
-              >
-                {"‹"}
-              </Txt>
-            </Pressable>
-          ) : null}
+    const toggle = useCallback(() => {
+      Keyboard.dismiss();
+      setOpen(value => !value);
+    }, []);
+    const close = useCallback(() => setOpen(false), []);
+
+    return (
+      <View style={[ss.screen, { backgroundColor: palette.background }]}>
+        <View
+          style={[
+            ss.bar,
+            {
+              backgroundColor: palette.surface,
+              borderBottomColor: palette.border,
+              paddingTop: insets.top + 6,
+            },
+          ]}
+        >
+          <IconButton label={"Назад"} onPress={onBack}>
+            <View style={[ss.chevron, { borderColor: palette.accent }]} />
+          </IconButton>
+          <Txt role={"title"} numberOfLines={1} style={ss.title}>
+            {title}
+          </Txt>
+          {/* Пустой слот той же ширины: заголовок стоит по центру экрана. */}
+          {settings === undefined ? (
+            <View style={ss.side} />
+          ) : (
+            <IconButton label={"Настройки"} isActive={isOpen} onPress={toggle}>
+              <SlidersIcon color={palette.accent} />
+            </IconButton>
+          )}
         </View>
 
-        <Txt role={"title"} numberOfLines={1} style={ss.title}>
-          {title}
-        </Txt>
+        {children}
 
-        <View style={ss.side} />
+        {settings === undefined ? null : (
+          <SettingsSheet isOpen={isOpen} onClose={close}>
+            {settings}
+          </SettingsSheet>
+        )}
       </View>
-
-      {children}
-    </View>
-  );
-});
+    );
+  },
+);
 
 Screen.displayName = "Screen";
 
@@ -75,11 +85,19 @@ const ss = StyleSheet.create({
     alignItems: "center",
     borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
-    paddingBottom: 10,
+    gap: 8,
+    paddingBottom: 8,
     paddingHorizontal: 12,
   },
-  chevron: { fontSize: 36, lineHeight: 36 },
+  chevron: {
+    borderBottomWidth: 2,
+    borderLeftWidth: 2,
+    height: 11,
+    marginLeft: 4,
+    transform: [{ rotate: "45deg" }],
+    width: 11,
+  },
   screen: { flex: 1 },
-  side: { width: 32 },
+  side: { width: 36 },
   title: { flex: 1, textAlign: "center" },
 });

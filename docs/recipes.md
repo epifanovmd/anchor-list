@@ -429,5 +429,5 @@ const viewabilityPairs = useMemo<IAnchorListViewabilityPair<ChatRow>[]>(
 
 ## Дальше
 
-- [`example/`](../example) — стенды на устройстве, по одному на механику
+- [`example/`](../example) — стенды на устройстве со всеми настройками
 - [Симптомы](troubleshooting.md) — если что-то из этого повело себя не так

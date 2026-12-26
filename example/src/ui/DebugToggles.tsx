@@ -2,10 +2,9 @@ import type { AnchorListDebugChannel } from "@epifanovmd/anchor-list";
 import { setAnchorListDebug } from "@epifanovmd/anchor-list";
 import type { FC } from "react";
 import { memo, useCallback, useLayoutEffect, useState } from "react";
-import { StyleSheet, View } from "react-native";
 
+import { Section } from "./Section";
 import { ToggleRow } from "./ToggleRow";
-import { Txt } from "./Txt";
 
 /** Как канал называется в стенде: имя механики, а не имя канала в коде. */
 const CHANNEL_TITLES: Record<AnchorListDebugChannel, string> = {
@@ -62,9 +61,9 @@ export const DebugToggles: FC<IDebugTogglesProps> = memo(
     const startWith = defaultEnabled.join(",");
 
     // Слой эффектов, а не обычный: список применяет пропы и стартовую позицию
-    // в своём layout-эффекте, а те идут до всех обычных. Панель стоит в дереве
-    // выше списка, поэтому её layout-эффект успевает включить канал раньше —
-    // иначе первые строки разбора терялись бы каждое открытие стенда.
+    // в своём layout-эффекте, а те идут до всех обычных. Лист настроек стоит в
+    // дереве после списка, и сама стартовая позиция решается уже на раскладке —
+    // к ней канал включён.
     useLayoutEffect(() => {
       if (startWith) {
         setAnchorListDebug(startWith.split(",") as AnchorListDebugChannel[]);
@@ -89,10 +88,7 @@ export const DebugToggles: FC<IDebugTogglesProps> = memo(
     );
 
     return (
-      <View style={ss.block}>
-        <Txt role={"caption"} muted>
-          {"Диагностика в консоль"}
-        </Txt>
+      <Section title={"Диагностика в консоль"}>
         {channels.map(channel => (
           <ToggleRow
             key={channel}
@@ -101,18 +97,9 @@ export const DebugToggles: FC<IDebugTogglesProps> = memo(
             onChange={value => toggle(channel, value)}
           />
         ))}
-      </View>
+      </Section>
     );
   },
 );
 
 DebugToggles.displayName = "DebugToggles";
-
-const ss = StyleSheet.create({
-  block: {
-    borderTopColor: "#8883",
-    borderTopWidth: 1,
-    marginTop: 8,
-    paddingTop: 6,
-  },
-});

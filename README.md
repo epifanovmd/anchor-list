@@ -178,8 +178,8 @@ yarn add @epifanovmd/anchor-list
 | [Симптомы](docs/troubleshooting.md) | Симптом → причина → что делать |
 | [Механика](docs/mechanics.md) | Как всё устроено, без кода |
 
-Все разделы — в [`docs/`](docs/README.md). Стенды на устройстве — по одному на
-механику — в [`example/`](example): `yarn example ios` или `android`.
+Все разделы — в [`docs/`](docs/README.md). Стенды на устройстве со
+всеми настройками — в [`example/`](example): `yarn example ios` или `android`.
 
 ## Участие
 

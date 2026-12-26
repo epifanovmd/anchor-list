@@ -333,7 +333,7 @@ itemsAreEqual={(prev, next) => prev.id === next.id && prev.text === next.text}
 обратную сторону. В DEV список один раз предупреждает в консоль — см.
 [Ограничения](limitations.md#особенности-поведения).
 
-Стенды: «Горизонтальная ось» и «Прилипание по горизонтали» в `example/`.
+Стенд: «Лента карточек» в `example/`.
 
 ### `alignItemsAtEnd?: boolean`
 

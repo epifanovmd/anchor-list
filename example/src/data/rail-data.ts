@@ -130,9 +130,11 @@ export const railRowWidth = (row: RailRowData): number | undefined => {
   return row.width;
 };
 
-/** Зазор между карточками; создаётся отступом слева. */
-/** Зазор между карточками; уходит списку пропом `gap` и в слоты не входит. */
-export const CARD_GAP = 8;
+/** Спиннеры подгрузки: постоянные объекты, и список их не перерисовывает. */
+export const RAIL_SPINNERS: Record<"start" | "end", RailRowData> = {
+  end: { type: "spinner", key: "spinner-end", edge: "end" },
+  start: { type: "spinner", key: "spinner-start", edge: "start" },
+};
 /** Ширина метки месяца — она же прилипает к левой кромке. */
 export const MONTH_MARKER_WIDTH = 104;
 /** Ширина спиннера подгрузки. */

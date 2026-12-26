@@ -105,7 +105,7 @@ The layout is described in [`docs/architecture.md`](./docs/architecture.md). In 
 - `src/components/` — the thin React layer over `ScrollView`.
 - `src/model/` — signals store, metrics and the container pool.
 - `docs/` — user-facing documentation. **Changes to the public API must be reflected here**, in the relevant section and in [`docs/props.md`](./docs/props.md).
-- `example/` — one demo screen per mechanic. A behaviour change should be verifiable on one of them; if it is not, add a screen.
+- `example/` — demo screens with every behaviour setting. A behaviour change should be verifiable on one of them; if it is not, add a screen.
 
 
 ### Commit message convention

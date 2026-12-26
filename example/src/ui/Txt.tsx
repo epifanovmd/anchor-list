@@ -6,7 +6,7 @@ import { StyleSheet, Text } from "react-native";
 import { useTheme } from "./theme";
 
 /** Роль текста; заменяет типографику дизайн-системы приложения. */
-export type TxtRole = "title" | "body" | "caption";
+export type TxtRole = "heading" | "title" | "body" | "label" | "caption";
 
 interface ITxtProps {
   children: ReactNode;
@@ -17,7 +17,7 @@ interface ITxtProps {
   numberOfLines?: number;
 }
 
-/** Текст стенда: три роли и два цвета — больше примерам не нужно. */
+/** Текст стенда: несколько ролей и два цвета — больше примерам не нужно. */
 export const Txt: FC<ITxtProps> = memo(
   ({ children, role = "body", muted = false, style, numberOfLines }) => {
     const { palette } = useTheme();
@@ -42,5 +42,7 @@ Txt.displayName = "Txt";
 const ss = StyleSheet.create({
   body: { fontSize: 15, lineHeight: 20 },
   caption: { fontSize: 12, lineHeight: 16 },
+  heading: { fontSize: 28, fontWeight: "700", lineHeight: 34 },
+  label: { fontSize: 14, fontWeight: "500", lineHeight: 18 },
   title: { fontSize: 17, fontWeight: "600", lineHeight: 22 },
 });

@@ -1,187 +1,109 @@
 import type { FC } from "react";
 
-import { ComposerInsetDemo } from "./ComposerInsetDemo";
-import { EndlessFeedDemo } from "./EndlessFeedDemo";
-import { HoldPositionDemo } from "./HoldPositionDemo";
-import { HorizontalRailDemo } from "./HorizontalRailDemo";
-import { HorizontalStickyDemo } from "./HorizontalStickyDemo";
-import { ItemVisibilityDemo } from "./ItemVisibilityDemo";
-import { JumpToMessageDemo } from "./JumpToMessageDemo";
-import { LiveChatDemo } from "./LiveChatDemo";
-import { LiveStateDemo } from "./LiveStateDemo";
-import { PinnedAnchorsDemo } from "./PinnedAnchorsDemo";
-import { RestorePositionDemo } from "./RestorePositionDemo";
-import { SendCollapseDemo } from "./SendCollapseDemo";
-import { SizeCacheDemo } from "./SizeCacheDemo";
-import { StreamingDemo } from "./StreamingDemo";
-import { ThroughputDemo } from "./ThroughputDemo";
+import { AppearanceDemo } from "./appearance";
+import { ChatDemo } from "./chat";
+import type { IDemoScreenProps } from "./demo-types";
+import { HoldPositionDemo } from "./hold-position";
+import { LoadDemo } from "./load";
+import { NavigationDemo } from "./navigation";
+import { RailDemo } from "./rail";
+import { StateDemo } from "./state";
+import { StickyDemo } from "./sticky";
 
 /** Идентификатор стенда; он же ключ маршрута. */
 export type DemoId =
-  | "live-chat"
-  | "streaming"
-  | "send-collapse"
-  | "restore-position"
-  | "size-cache"
-  | "endless-feed"
+  | "chat"
   | "hold-position"
-  | "composer-inset"
-  | "pinned-anchors"
-  | "live-state"
-  | "item-visibility"
-  | "jump-to-message"
-  | "horizontal-rail"
-  | "horizontal-sticky"
-  | "throughput";
+  | "navigation"
+  | "sticky"
+  | "rail"
+  | "state"
+  | "appearance"
+  | "load";
 
 /** Что нужно витрине о каждом стенде. */
 export interface IDemoEntry {
   id: DemoId;
   title: string;
   description: string;
-  /** Пропы списка, ради которых стенд и написан. */
-  covers: string[];
-  screen: FC<{ onBack: () => void }>;
+  /** Цвет метки на карточке. */
+  color: string;
+  /** Пропы и методы, ради которых стенд и написан. */
+  covers: readonly string[];
+  screen: FC<IDemoScreenProps>;
 }
 
-export const DEMOS: IDemoEntry[] = [
+export const DEMOS: readonly IDemoEntry[] = [
   {
-    id: "live-chat",
-    title: "Живой чат",
+    id: "chat",
+    title: "Чат",
     description:
-      "Мессенджер целиком: живые сообщения, история в обе стороны, даты и аватары у кромок, переход к ответу, панель ввода",
-    covers: [
-      "sticky",
-      "maintainScrollAtEnd",
-      "maintainVisibleContentPosition",
-      "insetEnd",
-      "scrollToKey",
-    ],
-    screen: LiveChatDemo,
-  },
-  {
-    id: "streaming",
-    title: "Стриминг и размеры",
-    description:
-      "Ответ бота растёт по частям, длинные сообщения раскрываются по нажатию — плавно и без сдвига ленты",
-    covers: [
-      "animateItemResize",
-      "useAnchorListItemReveal",
-      "maintainScrollAtEnd",
-    ],
-    screen: StreamingDemo,
-  },
-  {
-    id: "send-collapse",
-    title: "Отправка многострочного",
-    description:
-      "Поле схлопывается, пока в ленту встаёт сообщение: оно обязано оказаться целиком над панелью",
-    covers: ["insetEnd", "maintainScrollAtEnd"],
-    screen: SendCollapseDemo,
-  },
-  {
-    id: "restore-position",
-    title: "Стартовая позиция",
-    description:
-      "Первое открытие — на заданной строке; дальше позиция запоминается при уходе и восстанавливается к первому кадру",
-    covers: ["initialScroll", "getScrollAnchor"],
-    screen: RestorePositionDemo,
-  },
-  {
-    id: "size-cache",
-    title: "Кэш измерений",
-    description:
-      "Размеры строк переживают уход с экрана: возврат открывает список на месте с первой попытки",
-    covers: ["sizeCache", "initialScroll", "getScrollAnchor", "onLoad"],
-    screen: SizeCacheDemo,
-  },
-  {
-    id: "endless-feed",
-    title: "Подгрузка с обеих сторон",
-    description:
-      "Спиннеры на обеих кромках; удержание позиции выключается тумблером",
-    covers: [
-      "onStartReached",
-      "onEndReached",
-      "maintainVisibleContentPosition",
-    ],
-    screen: EndlessFeedDemo,
+      "Мессенджер целиком: живые сообщения, ответ бота по частям, правка и удаление, история в обе стороны, клавиатура",
+    color: "#2F6FED",
+    covers: ["maintainScrollAtEnd", "animateItemResize", "insetEnd"],
+    screen: ChatDemo,
   },
   {
     id: "hold-position",
     title: "Компенсация позиции",
-    description: "Вставка, удаление и рост строк выше вьюпорта и на экране",
-    covers: ["maintainVisibleContentPosition", "getFixedItemSize"],
+    description:
+      "Вставка, удаление, рост и их сочетания в любом месте списка. Стенд сам меряет, устояла ли строка",
+    color: "#12805C",
+    covers: ["maintainVisibleContentPosition", "onStartReached"],
     screen: HoldPositionDemo,
   },
   {
-    id: "composer-inset",
-    title: "Нижний отступ",
-    description: "Панель ввода и клавиатура: контент не должен уходить под них",
-    covers: [
-      "ListFooterComponent",
-      "insetEnd",
-      "maintainScrollAtEnd",
-      "alignItemsAtEnd",
-    ],
-    screen: ComposerInsetDemo,
+    id: "navigation",
+    title: "Переходы и позиция",
+    description:
+      "Переход к любой строке, подсветка цели, открытие на заданном месте и возврат туда, где закрыли",
+    color: "#8E5BF0",
+    covers: ["scrollToKey", "initialScroll", "sizeCache"],
+    screen: NavigationDemo,
   },
   {
-    id: "pinned-anchors",
+    id: "sticky",
     title: "Прилипание",
-    description: "Даты у верхней кромки, аватарки групп у нижней",
-    covers: ["sticky", "renderOverlay", "stickyOffset", "stickyPinned"],
-    screen: PinnedAnchorsDemo,
+    description:
+      "Даты у верхней кромки, аватары групп у нижней, панели, которые двигают кромки",
+    color: "#C2571A",
+    covers: ["sticky", "stickyOffset", "renderOverlay"],
+    screen: StickyDemo,
   },
   {
-    id: "live-state",
-    title: "Состояние списка",
-    description: "UI-поток без рендеров рядом с подпиской из React",
+    id: "rail",
+    title: "Лента карточек",
+    description:
+      "Горизонтальный список: притяжение к карточке, карусель, подгрузка и прилипание по бокам",
+    color: "#C93681",
+    covers: ["horizontal", "snap"],
+    screen: RailDemo,
+  },
+  {
+    id: "state",
+    title: "Состояние и видимость",
+    description:
+      "Все сигналы списка на UI-потоке и в React, строки гаснут по видимой доле",
+    color: "#0E7C9B",
     covers: ["sharedValues", "state", "viewabilityPairs"],
-    screen: LiveStateDemo,
+    screen: StateDemo,
   },
   {
-    id: "item-visibility",
-    title: "Видимость строки",
+    id: "appearance",
+    title: "Оформление списка",
     description:
-      "Доля строки во вьюпорте на UI-потоке: затухание у кромок, панель снизу, прилипший заголовок",
-    covers: ["useAnchorListItemVisibility", "insetEnd", "sticky"],
-    screen: ItemVisibilityDemo,
+      "Шапка, подвал, заглушка, разделители, отступы и состояние строки при переработке ячеек",
+    color: "#A15C07",
+    covers: ["ListHeaderComponent", "getItemGap", "useAnchorListItemState"],
+    screen: AppearanceDemo,
   },
   {
-    id: "jump-to-message",
-    title: "Переход к сообщению",
-    description:
-      "Скролл по ключу, индексу и к концу контента с подсветкой цели; опрос геометрии",
-    covers: [
-      "scrollToKey",
-      "highlight",
-      "highlightKey",
-      "useAnchorListItemHighlight",
-    ],
-    screen: JumpToMessageDemo,
-  },
-  {
-    id: "horizontal-rail",
-    title: "Горизонтальная ось",
-    description:
-      "Лента карточек: подгрузка слева и справа, компенсация позиции и замер по ширине",
-    covers: ["horizontal", "maintainVisibleContentPosition", "onStartReached"],
-    screen: HorizontalRailDemo,
-  },
-  {
-    id: "horizontal-sticky",
-    title: "Прилипание по горизонтали",
-    description:
-      "Месяцы у левой кромки, метки групп у правой — те же два режима, другая ось",
-    covers: ["horizontal", "sticky", "renderOverlay", "stickyOffset"],
-    screen: HorizontalStickyDemo,
-  },
-  {
-    id: "throughput",
+    id: "load",
     title: "Нагрузка",
-    description: "Тысяча сообщений и подгрузка в обе стороны, без настроек",
+    description:
+      "До 50 000 строк, тяжёлый рендер, автопрокрутка и числа замера на экране",
+    color: "#C93636",
     covers: ["recycleItems", "drawDistance", "anchorListPerf"],
-    screen: ThroughputDemo,
+    screen: LoadDemo,
   },
 ];

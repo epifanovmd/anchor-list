@@ -306,7 +306,7 @@ const Bubble = ({ message }: IBubbleProps) => {
 ```
 
 Фону нужен запас за пределами ячейки: сжимаясь, пузырь ещё длиннее её. Готовый
-пример — `example/src/stream-chat/StreamBubble.tsx`.
+пример — `example/src/demos/chat/ChatBubble.tsx`.
 
 | Поле | Что это |
 | --- | --- |
