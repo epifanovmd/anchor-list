@@ -67,6 +67,8 @@ export class ListMetrics {
   private gaps: ListGaps = 0;
 
   private readonly pixelRatio: number | undefined;
+  /** Без общего кэша знать о новой строке заранее неоткуда. */
+  private readonly hasSizeCache: boolean;
 
   constructor({
     estimatedItemSize,
@@ -75,6 +77,7 @@ export class ListMetrics {
     shiftStep = 1,
   }: IAnchorListMetricsOptions) {
     this.pixelRatio = pixelRatio;
+    this.hasSizeCache = sizeCache !== undefined;
     this.sizes = new ItemSizes({
       estimatedItemSize,
       sizeCache,
@@ -110,6 +113,9 @@ export class ListMetrics {
 
     this.gaps = this.snapGaps(gaps);
 
+    // До раскладки: она спросит оценки сразу и запомнит их навсегда.
+    const areEstimatesChanged = this.learnKnownSizes(keys, types, change);
+
     if (change) {
       const { start, removed, added } = this.includeGapChange(
         change,
@@ -122,19 +128,47 @@ export class ListMetrics {
         getGapAt(oldGaps, index),
       );
 
+      if (areEstimatesChanged) {
+        this.positions.markDirty(0);
+
+        return 0;
+      }
+
       return start;
     }
 
     // Зазор может смениться и при тех же ключах — отредактированное сообщение
     // сменило группу. Совпадение ключей о раскладке тогда ничего не говорит.
-    const divergedAt = Math.min(
-      keysDivergedAt,
-      this.findGapDivergence(oldGaps, keys.length),
-    );
+    const divergedAt = areEstimatesChanged
+      ? 0
+      : Math.min(keysDivergedAt, this.findGapDivergence(oldGaps, keys.length));
 
     this.positions.markDirty(divergedAt);
 
     return divergedAt;
+  }
+
+  /**
+   * Учесть в средних размеры, которые кэш знает о пришедших строках.
+   *
+   * @returns true, если от этого сменились оценки прежних строк.
+   */
+  private learnKnownSizes(
+    keys: string[],
+    types: string[],
+    change: IListDataChange | undefined,
+  ): boolean {
+    if (!this.hasSizeCache) return false;
+
+    const from = change?.start ?? 0;
+    const to = change ? change.start + change.added : keys.length;
+    let isChanged = false;
+
+    for (let index = from; index < to; index++) {
+      if (this.sizes.learn(keys[index]!, types[index]!)) isChanged = true;
+    }
+
+    return isChanged;
   }
 
   private snapGaps(gaps: ListGaps): ListGaps {

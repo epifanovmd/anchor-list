@@ -1,4 +1,5 @@
 import { ListMetrics } from "../list-metrics";
+import { createAnchorListSizeCache } from "../size-cache";
 
 const createMetrics = (estimatedItemSize = 100) =>
   new ListMetrics({ estimatedItemSize });
@@ -272,5 +273,72 @@ describe("ListMetrics", () => {
     expect(metrics.setMeasuredSize("a", 120.33)).toBe(false);
     expect(metrics.getSize(0)).toBe(120);
     expect(metrics.willResize("a", 200)).toBe(false);
+  });
+});
+
+describe("ListMetrics — среднее из кэша", () => {
+  const create = (cached: Record<string, number>) => {
+    const sizeCache = createAnchorListSizeCache();
+
+    Object.entries(cached).forEach(([key, size]) => sizeCache.set(key, size));
+
+    return new ListMetrics({ estimatedItemSize: 100, sizeCache });
+  };
+
+  it("неизмеренные строки оценены по тем, что в кэше, и по своему типу", () => {
+    const metrics = create({ a: 40, b: 60, photo: 300 });
+
+    metrics.setItems(
+      ["a", "b", "photo", "text", "image"],
+      ["t", "t", "p", "t", "p"],
+    );
+
+    expect(metrics.getSize(3)).toBe(50);
+    expect(metrics.getSize(4)).toBe(300);
+  });
+
+  it("первый свежий замер прежних строк не двигает", () => {
+    const metrics = create({ a: 40, b: 60 });
+
+    metrics.setItems(["x", "a", "b", "y"], ["", "", "", ""]);
+
+    const before = metrics.getPositionByKey("a");
+
+    metrics.setMeasuredSize("y", 500);
+
+    expect(metrics.getPositionByKey("a")).toBe(before);
+  });
+
+  it("строка из кэша, измеренная заново, в среднем считается один раз", () => {
+    const metrics = create({ a: 40 });
+
+    metrics.setItems(["a", "b"], ["", ""]);
+    metrics.setMeasuredSize("a", 80);
+
+    expect(metrics.getSize(1)).toBe(80);
+  });
+
+  it("объявленный размер в среднее не входит", () => {
+    const metrics = create({ a: 40 });
+
+    metrics.setFixedSize("a", 500);
+    metrics.setItems(["a", "b"], ["", ""]);
+
+    expect(metrics.getSize(1)).toBe(100);
+  });
+
+  it("страница, чьи размеры знает кэш, оценивает и прежние строки", () => {
+    const metrics = create({ c: 40 });
+
+    metrics.setItems(["a", "b"], ["", ""]);
+    expect(metrics.getTotalSize()).toBe(200);
+    metrics.setItems(["a", "b", "c"], ["", "", ""], 0, {
+      start: 2,
+      removed: 0,
+      added: 1,
+    });
+
+    expect(metrics.getTotalSize()).toBe(120);
+    expect(metrics.getPosition(2)).toBe(80);
   });
 });

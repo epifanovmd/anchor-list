@@ -85,6 +85,8 @@ export class ItemSizes {
    */
   private readonly estimates = new Map<string, number>();
   private readonly averages = new TypeSizeAverages();
+  /** Ключи, чей размер в среднее уже вошёл. */
+  private readonly averaged = new Set<string>();
 
   private readonly estimatedItemSize: number;
 
@@ -146,9 +148,39 @@ export class ItemSizes {
     this.measured.set(key, size);
     this.pending.delete(key);
     this.estimates.delete(key);
-    this.averages.add(type, previous, size);
+    // Размер из кэша мог в среднее и не попасть: тогда это новый образец.
+    this.averages.add(
+      type,
+      this.averaged.has(key) ? previous : undefined,
+      size,
+    );
+    this.averaged.add(key);
 
     return true;
+  }
+
+  /**
+   * Учесть размер, известный раньше появления строки, — из общего кэша.
+   *
+   * Без этого список, открытый повторно, знал бы высоты, но не среднее: строки
+   * вне кэша стояли бы по оценке из пропа, а первый же свежий замер менял бы её
+   * разом у всех — и лента уезжала из-под пальца на сотню строк.
+   *
+   * @returns true, если у типа появилось первое среднее: оценки сменились.
+   */
+  learn(key: string, type: string): boolean {
+    if (this.averaged.has(key) || this.fixed.has(key)) return false;
+
+    const size = this.measured.get(key);
+
+    if (size === undefined) return false;
+
+    const isFirst = !this.hasAverage(type);
+
+    this.averages.add(type, undefined, size);
+    this.averaged.add(key);
+
+    return isFirst;
   }
 
   /** По этому типу уже есть замеры: оценка считается от них, а не от пропа. */

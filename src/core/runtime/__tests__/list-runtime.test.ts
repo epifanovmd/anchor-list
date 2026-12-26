@@ -1619,6 +1619,90 @@ describe("ListRuntime — кэш измерений", () => {
   });
 });
 
+describe("ListRuntime — повторное открытие с кэшем размеров", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    globalThis.requestAnimationFrame = (callback: FrameRequestCallback) =>
+      setTimeout(() => callback(0), 16) as unknown as number;
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  const HEIGHTS = [56, 84, 120, 68, 160, 92];
+
+  /** Экран переписки: открыть на строке, прокрутить, закрыть. */
+  const open = (
+    sizeCache: ReturnType<typeof createAnchorListSizeCache>,
+    initialScroll: IAnchorListRuntimeProps<IRow>["initialScroll"],
+  ) => {
+    const { store, runtime, adapter } = createRuntime(rows(1000), {
+      drawDistance: 250,
+      estimatedItemSize: 92,
+      getFixedItemSize: undefined,
+      getItemType: (_, index) => (index % 3 === 2 ? "tail" : "message"),
+      initialScroll,
+      sizeCache,
+    });
+    let offset = 0;
+
+    (adapter.getOffset as jest.Mock).mockImplementation(() => offset);
+    (adapter.scrollToOffset as jest.Mock).mockImplementation((to: number) => {
+      offset = to;
+      setTimeout(() => runtime.setScroll(to), 16);
+    });
+
+    const run = (frames: number) => {
+      for (let i = 0; i < frames; i++) {
+        for (const key of boundKeys(store)) {
+          if (!runtime.isItemSizeKnown(key)) {
+            runtime.setItemSize(key, HEIGHTS[Number(key.slice(1)) % 6]!);
+          }
+        }
+        runtime.setContentSize(store.peek("totalSize") ?? 0);
+        nextFrame();
+      }
+    };
+
+    run(150);
+
+    return {
+      runtime,
+      swipe: (distance: number) => {
+        runtime.onGestureBegin();
+        for (let passed = 0; passed < distance; passed += 10) {
+          offset += 10;
+          runtime.setScroll(offset);
+          run(1);
+        }
+        runtime.onGestureEnd();
+        run(40);
+      },
+      firstIndex: () => runtime.getRange().start,
+    };
+  };
+
+  it("первый жест не уносит ленту на сотню строк", () => {
+    // Кэш отдавал размеры, но не среднее: до первого замера все строки выше
+    // стояли по оценке из пропа, а он менял её разом у всего списка.
+    const cache = createAnchorListSizeCache();
+    let list = open(cache, { type: "index", index: 500 });
+
+    for (let visit = 0; visit < 4; visit++) {
+      const { key, offset } = list.runtime.getScrollAnchor()!;
+
+      list = open(cache, { type: "key", key, viewOffset: offset });
+
+      const before = list.firstIndex();
+
+      list.swipe(200);
+      expect(list.firstIndex() - before).toBeGreaterThanOrEqual(1);
+      expect(list.firstIndex() - before).toBeLessThanOrEqual(4);
+    }
+  });
+});
+
 describe("ListRuntime — стартовая позиция и снимок по ключу", () => {
   beforeEach(() => {
     jest.useFakeTimers();
