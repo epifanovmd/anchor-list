@@ -167,9 +167,6 @@ const AnchorListInner = <TItem,>(
   const scrollRef = refScrollView ?? innerScrollRef;
   const scrollOffset = useSharedValue(0);
   const expectedShift = useSharedValue(NO_EXPECTED_SHIFT);
-  const stickyScroll = useDerivedValue(() =>
-    getExpectedScroll(scrollOffset.value, expectedShift.value),
-  );
   const edgeContentSize = useSharedValue(0);
   const edgeScrollLength = useSharedValue(0);
   const edgeEndSpace = useSharedValue(0);
@@ -239,7 +236,7 @@ const AnchorListInner = <TItem,>(
   const insetEndLayout = useInsetEnd({
     insetEnd,
     alignItemsAtEnd: props.alignItemsAtEnd ?? false,
-    alignInset: props.animateItemResize ? edgeAlignInset : undefined,
+    alignInset: edgeAlignInset,
     totalSize: edgeTotalSize,
     contentOrigin: edgeContentOrigin,
     footerSize: edgeFooterSize,
@@ -255,6 +252,14 @@ const AnchorListInner = <TItem,>(
     isGliding: glide.isGliding,
     scrollAdjust: edgeScrollAdjust,
   });
+  const { alignMotion } = insetEndLayout;
+  const stickyScroll = useDerivedValue(() =>
+    getExpectedScroll(
+      scrollOffset.value,
+      expectedShift.value,
+      alignMotion.value,
+    ),
+  );
 
   /**
    * Наборы прилипания с подставленным отступом конечной кромки.
@@ -281,6 +286,17 @@ const AnchorListInner = <TItem,>(
         clampsEachCommit: Platform.OS === "android",
       }),
   );
+
+  // До первой раскладки: она приходит раньше адаптера, и без отступа короткий
+  // чат открывался бы ниже своего места, а потом поднимался. Дальше точку
+  // отсчёта ведёт ядро.
+  useLayoutEffect(() => {
+    const inset = insetEnd?.value ?? 0;
+
+    store.set("alignInset", inset);
+    edgeAlignInset.value = inset;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store]);
 
   // Пропы применяются после коммита, а не в теле рендера: пересчёт пишет
   // сигналы, а те обновляют состояние контейнеров — во время рендера React

@@ -2,9 +2,11 @@ import { act, createElement, useState } from "react";
 import type { SharedValue } from "react-native-reanimated";
 import TestRenderer from "react-test-renderer";
 
+import { isPinnedAtEdge } from "../../core";
 import type { IAnchorListContextValue } from "../../model";
 import { ListContextProvider, ListStore } from "../../model";
 import { useListSignal, useListSignals } from "../useListSignals";
+import { useStickyOrigin } from "../useStickyOrigin";
 
 const createValue = (store: ListStore): IAnchorListContextValue => ({
   store,
@@ -208,5 +210,37 @@ describe("useListSignal", () => {
     });
 
     expect(renders.at(-1)).toBe(1500);
+  });
+});
+
+describe("useStickyOrigin", () => {
+  it("короткий чат после удаления: едущая дата не ушла за верхнюю кромку", () => {
+    // Слой опустился на 78, а дата пока нарисована на прежнем месте — сдвиг
+    // −78. Без прижатия она на 0,2 с улетала к кромке.
+    const store = new ListStore();
+    const { renders } = renderSignals(store, useStickyOrigin);
+    const isPinned = (contentOrigin: number) =>
+      isPinnedAtEdge({
+        edge: "start",
+        position: -78,
+        size: 24,
+        scrollLength: 600,
+        scroll: 50,
+        contentOrigin,
+        edgeOffset: 0,
+        limit: undefined,
+        stickySize: 24,
+      });
+
+    act(() =>
+      store.batch(() => {
+        store.set("contentOrigin", 50);
+        store.set("alignSize", 300);
+      }),
+    );
+
+    expect(renders.at(-1)).toBe(350);
+    expect(isPinned(renders.at(-1)!)).toBe(false);
+    expect(isPinned(50)).toBe(true);
   });
 });

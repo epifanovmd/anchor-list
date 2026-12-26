@@ -13,3 +13,4 @@ export * from "./useOwnShift";
 export * from "./useResizeMotion";
 export * from "./useScrollGlide";
 export * from "./useStickyAnchor";
+export * from "./useStickyOrigin";

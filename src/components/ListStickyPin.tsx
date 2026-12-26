@@ -13,7 +13,7 @@ import {
   STICKY_OVERLAY_EVENT,
 } from "../debug";
 import { debugClock, debugFlag, logFromWorklet } from "../debug/debug-worklet";
-import { useListSignal, useStickyAnchor } from "../hooks";
+import { useListSignal, useStickyAnchor, useStickyOrigin } from "../hooks";
 import {
   ListItemFrameProvider,
   ListItemKeyProvider,
@@ -52,7 +52,7 @@ export const ListStickyPin = memo<IAnchorListStickyPinProps>(
       ) ?? -1;
     const scrollLength = useListSignal("scrollLength") ?? 0;
     // Геометрия якоря — в координатах элементов, смещение скролла — нативное.
-    const contentOrigin = useListSignal("contentOrigin") ?? 0;
+    const contentOrigin = useStickyOrigin();
     const { geometry, item, itemKey } = useStickyAnchor(index);
 
     const { edge } = config;

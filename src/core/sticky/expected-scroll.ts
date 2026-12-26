@@ -17,14 +17,20 @@ const SAME_OFFSET = 0.5;
  *
  * Сдвиг учитывается, лишь пока смещение не двинулось с места: сдвинулось —
  * значит, он уже в нём, или лентой распорядился палец.
+ *
+ * @param alignMotion ход короткого контента вслед за клавиатурой: слой едет
+ * трансформом, и для прилипания это то же, что скролл в другую сторону. Само
+ * прижатие приходит с раскладкой — см. `useStickyOrigin`.
  */
 export const getExpectedScroll = (
   scroll: number,
   shift: IExpectedShift,
+  alignMotion = 0,
 ): number => {
   "worklet";
 
-  return Math.abs(scroll - shift.from) < SAME_OFFSET
-    ? scroll + shift.delta
-    : scroll;
+  const expected =
+    Math.abs(scroll - shift.from) < SAME_OFFSET ? scroll + shift.delta : scroll;
+
+  return expected - alignMotion;
 };

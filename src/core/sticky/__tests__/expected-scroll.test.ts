@@ -23,6 +23,26 @@ describe("getExpectedScroll", () => {
     );
   });
 
+  it("клавиатура подняла короткий чат: последнее сообщение не за кромкой", () => {
+    // Слой прижат на 300, клавиатура заняла 200 снизу и подняла его на столько
+    // же. Без хода слоя низ последнего сообщения казался бы под ней.
+    const isPinned = (alignMotion: number) =>
+      isPinnedAtEdge({
+        edge: "end",
+        position: 200,
+        size: 100,
+        scrollLength: 600,
+        scroll: getExpectedScroll(0, NO_EXPECTED_SHIFT, alignMotion),
+        contentOrigin: 300,
+        edgeOffset: 200,
+        limit: undefined,
+        stickySize: 34,
+      });
+
+    expect(isPinned(-200)).toBe(false);
+    expect(isPinned(0)).toBe(true);
+  });
+
   it("применённый сдвиг второй раз не прибавляется", () => {
     expect(getExpectedScroll(620, { from: 600, delta: 20 })).toBe(620);
   });

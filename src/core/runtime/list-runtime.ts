@@ -707,7 +707,10 @@ export class ListRuntime<TItem> {
   /** Замер высоты контента от ScrollView. */
   setContentSize(height: number): void {
     this.contentSize.setMeasured(height);
-    this.publishGeometry();
+    // Замер строки уже в метриках, а места строк ещё прежние. Прижатие по новой
+    // высоте подняло бы короткий чат на кадр раньше них; его опубликует
+    // раскладка. Пока едет клавиатура, такой замер приходит каждый кадр.
+    this.publishGeometry({ isAlignKept: this.scheduler.isPending() });
 
     if (layoutDebug.enabled) {
       const own = this.contentSize.get();
@@ -834,8 +837,8 @@ export class ListRuntime<TItem> {
       props.getItemGap !== this.props.getItemGap;
     const stickyChanged = props.sticky !== this.props.sticky;
     const rangeChanged = props.drawDistance !== this.props.drawDistance;
-    // Выравнивание короткого контента ядру не адресовано: его сдвиг считается
-    // на UI-потоке, в такт нижнему отступу.
+    // Прижатие короткого контента здесь не в счёт: оно выводится из высоты
+    // контента и публикуется вместе с ней.
     const endSpaceChanged =
       props.anchoredEndSpace !== this.props.anchoredEndSpace;
 
@@ -2073,13 +2076,16 @@ export class ListRuntime<TItem> {
   /**
    * Прижатие короткого контента к концу — вместе с раскладкой.
    *
+   * Одним коммитом с позициями строк: UI-поток узнаёт о новой высоте кадром
+   * позже, и низ короткого чата на этот кадр падал бы на высоту вставки.
+   *
    * Отступ снизу здесь тот, что был, пока не изменилось что-то ещё: ход
    * клавиатуры ведёт UI-поток, и раскладка не должна гнаться за ним.
    */
   private publishAlign(): void {
     const { store } = this;
 
-    if (!this.props.alignItemsAtEnd || !this.props.resizeDuration) return;
+    if (!this.props.alignItemsAtEnd) return;
 
     const height =
       this.getLayerSize() +
@@ -2095,7 +2101,15 @@ export class ListRuntime<TItem> {
       return;
     }
 
-    const inset = this.adapter?.getInsetEnd?.() ?? 0;
+    const placed = store.peek("alignInset") ?? 0;
+    const current = this.adapter?.getInsetEnd?.() ?? placed;
+    // Раскладка и UI-поток узнают о новой точке отсчёта в разных кадрах, и
+    // посреди хода клавиатуры низ на кадр улетал бы на весь её путь. Пока чат
+    // помещается над обоими отступами, менять её незачем: ход клавиатуры — их
+    // разница, и от высоты контента она не зависит.
+    const isKept =
+      !!store.peek("alignSize") && resolve(placed) > 0 && resolve(current) > 0;
+    const inset = isKept ? placed : current;
 
     store.batch(() => {
       store.set("alignInset", inset);
@@ -2416,8 +2430,9 @@ export class ListRuntime<TItem> {
    * контента, и от вьюпорта, и посчитать её самому значит повторить ту же
    * формулу — и разойтись с той, по которой список сам себя ограничивает.
    */
-  private publishGeometry(): void {
-    this.publishAlign();
+  private publishGeometry({ isAlignKept = false } = {}): void {
+    if (!isAlignKept) this.publishAlign();
+
     const contentSize = this.contentSize.get();
 
     this.store.set("contentSize", contentSize);

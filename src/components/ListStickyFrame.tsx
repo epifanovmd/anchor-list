@@ -15,7 +15,7 @@ import {
 } from "../debug";
 import { debugClock, debugFlag, logFromWorklet } from "../debug/debug-worklet";
 import type { IResizeMotion } from "../hooks";
-import { useListSignal } from "../hooks";
+import { useStickyOrigin } from "../hooks";
 import {
   ListItemFrameProvider,
   useListHorizontal,
@@ -92,8 +92,8 @@ export const ListStickyFrame = memo<IAnchorListStickyFrameProps>(
     const scrollOffset = useListStickyScroll();
     const horizontal = useListHorizontal();
     // Позиция строки приходит из раскладки, смещение скролла — нативное:
-    // расходятся они на высоту шапки, и переводит одно в другое эта величина.
-    const contentOrigin = useListSignal("contentOrigin") ?? 0;
+    // расходятся они на высоту шапки и прижатие короткого контента.
+    const contentOrigin = useStickyOrigin();
     const debug = debugFlag("sticky");
     const clock = debugClock();
     /** Последнее напечатанное состояние: worklet печатает только переходы. */

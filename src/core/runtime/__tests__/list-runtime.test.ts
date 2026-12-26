@@ -4321,6 +4321,144 @@ describe("ListRuntime — плавное изменение размера", () 
     expect(stand.shiftOf("m0")).toBeCloseTo(60);
   });
 
+  it.each([
+    ["плавно", DURATION],
+    ["без анимации", 0],
+  ])(
+    "короткий чат, вставка и удаление, %s: низ стоит в каждом коммите",
+    async (_, resizeDuration) => {
+      // Без анимации прижатие целиком считал UI-поток, а о новой высоте он
+      // узнаёт кадром позже: низ чата падал на высоту вставки и возвращался.
+      const stand = createStand(
+        { alignItemsAtEnd: true, gap: 8, resizeDuration },
+        { count: 3 },
+      );
+      const bottom = () =>
+        stand.store.peek(`containerPosition${stand.containerOf("m2")}`)! +
+        (stand.store.peek("alignSize") ?? 0) +
+        ROW;
+
+      expect(bottom()).toBeCloseTo(SCROLL_LENGTH, 3);
+
+      await stand.change(
+        ([first, ...others]) => [first!, { id: "m1300", size: 0 }, ...others],
+        { m1300: ROW },
+      );
+      stand.wait(1);
+      expect(bottom()).toBeCloseTo(SCROLL_LENGTH, 3);
+
+      await stand.change(current => current.filter(row => row.id !== "m1"));
+      stand.wait(1);
+      expect(bottom()).toBeCloseTo(SCROLL_LENGTH, 3);
+    },
+  );
+
+  describe("короткий чат, вставка посреди хода клавиатуры", () => {
+    const createShort = (count: number) => {
+      const stand = createStand(
+        { alignItemsAtEnd: true, resizeDuration: 0 },
+        { count },
+      );
+      let inset = 0;
+
+      stand.adapter.getInsetEnd = () => inset;
+
+      return {
+        ...stand,
+        setInset: (value: number) => {
+          inset = value;
+        },
+        insert: () =>
+          stand.change(
+            ([first, ...others]) => [
+              first!,
+              { id: "m1300", size: 0 },
+              ...others,
+            ],
+            { m1300: ROW },
+          ),
+        placed: () => [
+          stand.store.peek("alignInset"),
+          stand.store.peek("alignSize"),
+        ],
+      };
+    };
+
+    it("точка отсчёта отступа прежняя", async () => {
+      // Новая доходила до UI-потока и до раскладки в разных кадрах, и низ на
+      // кадр улетал на весь пройденный клавиатурой путь.
+      const stand = createShort(3);
+
+      stand.setInset(120);
+      await stand.insert();
+      stand.wait(1);
+
+      expect(stand.placed()).toEqual([0, SCROLL_LENGTH - 4 * ROW]);
+    });
+
+    it("высота контента пришла раньше раскладки — низ ждёт строк", () => {
+      // Распорка под клавиатуру растёт каждый кадр, и её замер попадал между
+      // замером новой строки и раскладкой: чат поднимался на высоту вставки, а
+      // строки получали свои места только следующим кадром.
+      const { store, runtime } = createShort(3);
+      const bottom = () =>
+        [0, 1, 2, 3]
+          .map(id => ({
+            key: store.peek(`containerItemKey${id}`),
+            position: store.peek(`containerPosition${id}`)!,
+          }))
+          .find(({ key }) => key === "m2")!.position +
+        store.peek("alignSize")! +
+        ROW;
+
+      expect(bottom()).toBeCloseTo(SCROLL_LENGTH, 3);
+
+      runtime.setItemSize("m0", ROW + 58);
+      runtime.setContentSize(3 * ROW + 150);
+      expect(bottom()).toBeCloseTo(SCROLL_LENGTH, 3);
+
+      nextFrame();
+      expect(store.peek("alignSize")).toBe(SCROLL_LENGTH - 3 * ROW - 58);
+      expect(bottom()).toBeCloseTo(SCROLL_LENGTH, 3);
+    });
+
+    it("раскладка пришла раньше адаптера — отступ уже учтён", () => {
+      // Иначе короткий чат открывался ниже своего места на весь отступ и
+      // поднимался, когда о нём узнавал UI-поток.
+      const store = new ListStore();
+      const runtime = new ListRuntime<IRow>(
+        store,
+        createProps(rows(3), { alignItemsAtEnd: true }),
+      );
+
+      store.set("alignInset", 40);
+      runtime.setScrollLength(SCROLL_LENGTH);
+
+      expect(store.peek("alignInset")).toBe(40);
+      expect(store.peek("alignSize")).toBe(SCROLL_LENGTH - 3 * ITEM_SIZE - 40);
+    });
+
+    it("чат перестал помещаться над клавиатурой — отсчёт от неё", async () => {
+      const stand = createShort(3);
+
+      stand.setInset(300);
+      await stand.insert();
+      stand.wait(1);
+
+      expect(stand.placed()).toEqual([300, 0]);
+    });
+
+    it("прижатия ещё не было — отсчёт от нынешнего отступа", async () => {
+      const stand = createShort(7);
+
+      stand.setInset(60);
+      await stand.change(current => current.slice(0, 3));
+      stand.wait(1);
+
+      expect(stand.placed()).toEqual([60, SCROLL_LENGTH - 3 * ROW - 60]);
+    });
+  });
+
   it("лента, доехавшая до конца посреди ответа, дальше держит низ", async () => {
     // Доехала — ещё не значит «стоит»: покой наступает по паузе в событиях. Рост
     // в этом промежутке запускал доезд, доезд продлевал сам себя, и весь остаток
