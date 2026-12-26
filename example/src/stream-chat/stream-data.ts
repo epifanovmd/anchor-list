@@ -3,6 +3,13 @@ export interface IStreamMessage {
   id: string;
   own: boolean;
   text: string;
+  /**
+   * День сообщения.
+   *
+   * Свой, а не по номеру в ленте: иначе вставка посреди чата перекидывала бы
+   * разделители ниже неё через соседние сообщения.
+   */
+  day: number;
   /** Ответ ещё пишется. */
   isStreaming?: boolean;
   /** Длинный текст показан целиком. */
@@ -33,6 +40,8 @@ export const COLLAPSE_FROM = 260;
 export const isCollapsible = ({ own, text, isStreaming }: IStreamMessage) =>
   !own && !isStreaming && text.length > COLLAPSE_FROM;
 
+const MESSAGES_PER_DAY = 12;
+
 export const createHistory = (count: number): IStreamMessage[] =>
   Array.from({ length: count }, (_, index) => {
     const own = index % 2 === 0;
@@ -40,14 +49,13 @@ export const createHistory = (count: number): IStreamMessage[] =>
     return {
       id: `h${index}`,
       own,
+      day: Math.floor(index / MESSAGES_PER_DAY),
       text: createWords(
         index,
         own ? 3 + (index % 6) : 12 + ((index * 13) % 70),
       ).join(" "),
     };
   });
-
-const MESSAGES_PER_DAY = 12;
 
 const rowCache = new WeakMap<IStreamMessage, StreamRowData>();
 
@@ -90,9 +98,9 @@ export const buildStreamFeed = (
   const feed: IStreamFeed = { rows: [], dayIndices: [], botIndices: [] };
 
   messages.forEach((message, index) => {
-    if (index % MESSAGES_PER_DAY === 0 && index < 48) {
+    if (message.day !== messages[index - 1]?.day) {
       feed.dayIndices.push(feed.rows.length);
-      feed.rows.push(toDay(index / MESSAGES_PER_DAY));
+      feed.rows.push(toDay(message.day));
     }
 
     if (!message.own) feed.botIndices.push(feed.rows.length);

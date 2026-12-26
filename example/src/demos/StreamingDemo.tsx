@@ -98,6 +98,27 @@ export const StreamingDemo: FC<IStreamingDemoProps> = ({ onBack }) => {
   }, [isStreaming, ask, stop]);
   const handleShort = useCallback(() => reset(SHORT_LENGTH), [reset]);
   const handleLong = useCallback(() => reset(), [reset]);
+  /** Сообщение посреди экрана: правки видны, где бы лента ни стояла. */
+  const getMiddleId = useCallback(() => {
+    const range = listRef.current?.getVisibleRange();
+
+    if (!range) return undefined;
+
+    const middle = Math.ceil((range.start + range.end) / 2);
+    const row = rows.slice(middle).find(({ type }) => type === "message");
+
+    return row?.key;
+  }, [rows]);
+  const handleRemove = useCallback(() => {
+    const id = getMiddleId();
+
+    if (id !== undefined) removeOne(id);
+  }, [getMiddleId, removeOne]);
+  const handleInsert = useCallback(() => {
+    const id = getMiddleId();
+
+    if (id !== undefined) insertOne(id);
+  }, [getMiddleId, insertOne]);
   const handleJump = useCallback(
     () => listRef.current?.scrollToEnd({ animated: true }),
     [],
@@ -113,8 +134,8 @@ export const StreamingDemo: FC<IStreamingDemoProps> = ({ onBack }) => {
           />
           <ActionChip title={"Новый чат"} onPress={handleShort} />
           <ActionChip title={"Длинный чат"} onPress={handleLong} />
-          <ActionChip title={"Удалить"} onPress={removeOne} />
-          <ActionChip title={"Вставить"} onPress={insertOne} />
+          <ActionChip title={"Удалить"} onPress={handleRemove} />
+          <ActionChip title={"Вставить"} onPress={handleInsert} />
         </ChipRow>
         <ToggleRow
           title={"Плавно менять размер"}

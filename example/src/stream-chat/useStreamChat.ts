@@ -22,10 +22,9 @@ export interface IStreamChat extends IStreamFeed {
   ask: (words?: number) => void;
   stop: () => void;
   toggle: (id: string) => void;
-  /** Удалить сообщение посреди экрана. */
-  removeOne: () => void;
-  /** Сообщение, пришедшее с опозданием: встаёт между видимыми. */
-  insertOne: () => void;
+  removeOne: (id: string) => void;
+  /** Сообщение, пришедшее с опозданием: встаёт перед указанным. */
+  insertOne: (beforeId: string) => void;
   reset: (count?: number) => void;
 }
 
@@ -84,11 +83,16 @@ export const useStreamChat = (): IStreamChat => {
 
       active.current = id;
       setStreaming(true);
-      setMessages(current => [
-        ...current,
-        { id: `q${seq}`, own: true, text: createWords(seq, 6).join(" ") },
-        { id, own: false, text: "…", isStreaming: true },
-      ]);
+      setMessages(current => {
+        const day = current.at(-1)?.day ?? 0;
+        const text = createWords(seq, 6).join(" ");
+
+        return [
+          ...current,
+          { id: `q${seq}`, own: true, day, text },
+          { id, own: false, day, text: "…", isStreaming: true },
+        ];
+      });
 
       const step = () => {
         shown = Math.min(words.length, shown + WORDS_PER_CHUNK);
@@ -113,24 +117,29 @@ export const useStreamChat = (): IStreamChat => {
   );
 
   const removeOne = useCallback(
-    () =>
-      setMessages(current =>
-        current.filter((_, i) => i !== current.length - 3),
-      ),
+    (id: string) =>
+      setMessages(current => current.filter(message => message.id !== id)),
     [],
   );
-  const insertOne = useCallback(() => {
+  const insertOne = useCallback((beforeId: string) => {
     const seq = nextId.current++;
 
-    setMessages(current => [
-      ...current.slice(0, -2),
-      {
-        id: `i${seq}`,
-        own: seq % 2 === 0,
-        text: createWords(seq, 9).join(" "),
-      },
-      ...current.slice(-2),
-    ]);
+    setMessages(current => {
+      const at = current.findIndex(message => message.id === beforeId);
+
+      if (at < 0) return current;
+
+      return [
+        ...current.slice(0, at),
+        {
+          id: `i${seq}`,
+          own: seq % 2 === 0,
+          day: current[at]!.day,
+          text: createWords(seq, 9).join(" "),
+        },
+        ...current.slice(at),
+      ];
+    });
   }, []);
 
   const reset = useCallback(
