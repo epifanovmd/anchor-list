@@ -711,8 +711,8 @@ export interface IAnchorListOwnProps<TItem> {
    */
   scrollThrottleDistance?: number;
 
-  ListHeaderComponent?: ComponentType<unknown> | ReactElement | null;
-  ListFooterComponent?: ComponentType<unknown> | ReactElement | null;
+  ListHeaderComponent?: ComponentType<any> | ReactElement | null;
+  ListFooterComponent?: ComponentType<any> | ReactElement | null;
   /**
    * Показывается вместо элементов, когда данные пусты.
    *
@@ -721,14 +721,14 @@ export interface IAnchorListOwnProps<TItem> {
    * корне заглушки ставят её по центру. Подвал при этом уходит к концу
    * вьюпорта.
    */
-  ListEmptyComponent?: ComponentType<unknown> | ReactElement | null;
+  ListEmptyComponent?: ComponentType<any> | ReactElement | null;
   /**
    * Рисуется внутри ячейки, следом за содержимым строки, и входит в её размер.
    *
    * Место задаёт ось: под строкой в вертикальном списке, справа от неё в
    * горизонтальном.
    */
-  ItemSeparatorComponent?: ComponentType<unknown> | null;
+  ItemSeparatorComponent?: ComponentType<any> | null;
 
   /** Прижать контент к концу, когда он короче вьюпорта. */
   alignItemsAtEnd?: boolean;
@@ -744,7 +744,7 @@ export interface IAnchorListOwnProps<TItem> {
   animateItemResize?: boolean | IAnchorListItemResizeAnimation;
   /** Автоприлипание к концу при добавлении элементов. */
   maintainScrollAtEnd?: IAnchorListMaintainScrollAtEnd;
-  /** Порог «у конца» для `maintainScrollAtEnd` и `isNearEnd`, px. */
+  /** Порог «у конца» для `maintainScrollAtEnd`, в долях вьюпорта; по умолчанию 0,1. */
   maintainScrollAtEndThreshold?: number;
   /**
    * Позиция, с которой список открывается.
