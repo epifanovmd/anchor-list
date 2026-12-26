@@ -5,6 +5,7 @@ export * from "./useAnchorListItemVisibility";
 export * from "./useAnchorListState";
 export * from "./useBlankProbe";
 export * from "./useEdgeSharedValues";
+export * from "./useEndGlide";
 export * from "./useInsetEnd";
 export * from "./useListScrollHandler";
 export * from "./useListSharedValues";

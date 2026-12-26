@@ -51,7 +51,13 @@ const CONTENT = 20000;
 const HOME_INDICATOR = 34;
 
 const setup = (
-  options: { inset?: number; revealed?: boolean; horizontal?: boolean } = {},
+  options: {
+    inset?: number;
+    revealed?: boolean;
+    horizontal?: boolean;
+    /** Лента едет к концу или вот-вот поедет. */
+    isHeadingToEnd?: boolean;
+  } = {},
 ) => {
   mockReactions.length = 0;
   mockScrollTo.mockClear();
@@ -77,6 +83,7 @@ const setup = (
       isDragging: sharedValue(false),
       isMomentum: sharedValue(false),
       revealed,
+      isHeadingToEnd: sharedValue(options.isHeadingToEnd ?? false),
     });
 
     return null;
@@ -126,6 +133,25 @@ describe("useInsetEnd", () => {
     // отступ на нём тот же самый, и двигать список не от чего.
     frame();
     frame();
+
+    expect(mockScrollTo).not.toHaveBeenCalled();
+  });
+
+  it("уступает ходу к концу: поле ввода схлопнулось вместе с отправкой", () => {
+    // Отступ ехал за панелью и вёз ленту вниз, а прокрутка к новому сообщению в
+    // это время шла вверх — сообщение оставалось под панелью.
+    const { insetEnd, scrollOffset, frame } = setup({
+      inset: 144,
+      isHeadingToEnd: true,
+      revealed: true,
+    });
+
+    scrollOffset.value = 1000;
+    frame();
+    for (const inset of [120, 90, 56]) {
+      insetEnd.value = inset;
+      frame();
+    }
 
     expect(mockScrollTo).not.toHaveBeenCalled();
   });

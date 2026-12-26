@@ -68,6 +68,30 @@ describe("MaintainScrollAtEnd", () => {
     expect(adapter.scrollToEnd).toHaveBeenCalledTimes(1);
   });
 
+  it("отступ, поехавший вместе с отправкой, доезд не отменяет", () => {
+    // Поле схлопнулось, и отступ успел сдвинуть ленту вниз. Это не палец.
+    let inset = 144;
+    const { maintain, adapter, drag } = createMaintain();
+
+    adapter.getInsetEnd = () => inset;
+    drag(1000);
+    maintain.run();
+    inset = 120;
+    drag(976);
+    nextFrame();
+
+    expect(adapter.scrollToEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it("просит придержать ленту, пока ход не начался", () => {
+    const { maintain, adapter } = createMaintain({ animated: true });
+
+    adapter.holdEnd = jest.fn();
+    maintain.run();
+
+    expect(adapter.holdEnd).toHaveBeenCalledTimes(1);
+  });
+
   it("палец поверх собственного сдвига отменяет", () => {
     const { maintain, adapter, drag } = createMaintain({
       getExpectedOffset: () => 120,

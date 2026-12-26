@@ -62,6 +62,13 @@ export interface IInsetEndOptions {
    * отсюда нельзя: см. реакцию ниже.
    */
   revealed: SharedValue<boolean>;
+  /**
+   * Лента едет к концу: смещением распоряжается ход, а он учитывает отступ сам.
+   *
+   * Двигай его и отступ — схлопнувшееся поле ввода увозило бы вниз ленту,
+   * которая должна подняться к новому сообщению.
+   */
+  isHeadingToEnd: SharedValue<boolean>;
 }
 
 /** Конечная кромка списка на UI-потоке. */
@@ -106,6 +113,7 @@ export const useInsetEnd = ({
   isDragging,
   isMomentum,
   revealed,
+  isHeadingToEnd,
 }: IInsetEndOptions): IInsetEnd => {
   const alignOffset = useSharedValue(0);
   const alignMotion = useSharedValue(0);
@@ -215,6 +223,12 @@ export const useInsetEnd = ({
       // верхнюю кромку ровно на её высоту. Отсчёт при этом продолжается: к
       // показу отступ уже учтён, и лишнего движения не будет.
       if (!revealed.value) return;
+
+      if (isHeadingToEnd.value) {
+        pending.value = false;
+
+        return;
+      }
 
       desiredScroll.value = layout.scroll;
       pending.value =

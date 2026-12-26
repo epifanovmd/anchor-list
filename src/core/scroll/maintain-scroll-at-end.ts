@@ -71,6 +71,7 @@ export class MaintainScrollAtEnd {
   private offsetAtRequest = 0;
   /** Сдвиг самого списка, который к запросу ещё не применён. */
   private ownShift = 0;
+  private insetAtRequest = 0;
   private scheduledFrame: number | undefined;
   private settleTimeout: ReturnType<typeof setTimeout> | undefined;
 
@@ -135,6 +136,8 @@ export class MaintainScrollAtEnd {
       this.ownShift =
         (this.options.getExpectedOffset?.() ?? this.offsetAtRequest) -
         this.offsetAtRequest;
+      this.insetAtRequest = this.options.adapter()?.getInsetEnd?.() ?? 0;
+      if (this.options.animated) this.options.adapter()?.holdEnd?.();
       this.clearScheduled();
       this.schedule();
     }
@@ -177,9 +180,18 @@ export class MaintainScrollAtEnd {
     // или прошлый доезд, и тогда о жесте скажет {@link cancel}.
     // Свой сдвиг тоже меняет смещение: сколько его успело примениться за кадр,
     // неизвестно, поэтому годится всё от нуля до него целиком.
+    // Отступ — тоже: поле ввода схлопывается вместе с отправкой и везёт ленту.
+    const insetShift =
+      (adapter()?.getInsetEnd?.() ?? this.insetAtRequest) - this.insetAtRequest;
     const isMoved =
-      drift < Math.min(0, this.ownShift) - USER_MOVE_EPSILON ||
-      drift > Math.max(0, this.ownShift) + USER_MOVE_EPSILON;
+      drift <
+        Math.min(0, this.ownShift) +
+          Math.min(0, insetShift) -
+          USER_MOVE_EPSILON ||
+      drift >
+        Math.max(0, this.ownShift) +
+          Math.max(0, insetShift) +
+          USER_MOVE_EPSILON;
 
     if (!this.following && isMoved) {
       logScrollAtEnd({

@@ -33,6 +33,7 @@ import {
 import {
   useBlankProbe,
   useEdgeSharedValues,
+  useEndGlide,
   useInsetEnd,
   useListScrollHandler,
   useListSharedValues,
@@ -64,7 +65,6 @@ import { ListScrollAdjust } from "./ListScrollAdjust";
 import { ListStickyOverlay } from "./ListStickyOverlay";
 import { createScrollAnimationClock } from "./scroll-animation-clock";
 import { getScrollIndicatorInsets } from "./scroll-indicator";
-import { getEndTarget } from "./scroll-to-end";
 import { omitManagedScrollViewProps } from "./scroll-view-props";
 import { withEdgeInset } from "./sticky-placement";
 
@@ -178,6 +178,7 @@ const AnchorListInner = <TItem,>(
   const edgeContentOrigin = useSharedValue(0);
   const edgeFooterSize = useSharedValue(0);
   const edgeAlignInset = useSharedValue(0);
+  const edgeScrollAdjust = useSharedValue(0);
   // Фаза жеста. Своя, а не та, что просят наружу: раскладка нижнего отступа
   // обязана уступать жесту и без чужой подписки.
   const isDragging = useSharedValue(false);
@@ -223,6 +224,19 @@ const AnchorListInner = <TItem,>(
     );
   }, [contentContainerStyle]);
 
+  const endGlide = useEndGlide({
+    insetEnd,
+    totalSize: edgeTotalSize,
+    contentOrigin: edgeContentOrigin,
+    footerSize: edgeFooterSize,
+    anchoredEndSpaceSize: edgeEndSpace,
+    scrollLength: edgeScrollLength,
+    scrollRef,
+    horizontal,
+    scrollOffset,
+    isDragging,
+    scrollAdjust: edgeScrollAdjust,
+  });
   const insetEndLayout = useInsetEnd({
     insetEnd,
     alignItemsAtEnd: props.alignItemsAtEnd ?? false,
@@ -239,6 +253,7 @@ const AnchorListInner = <TItem,>(
     isDragging,
     isMomentum,
     revealed: isRevealed,
+    isHeadingToEnd: endGlide.isHeadingToEnd,
   });
 
   /**
@@ -278,25 +293,17 @@ const AnchorListInner = <TItem,>(
 
     runtime.setAdapter({
       isAnimating: clock.isAnimating,
+      holdEnd: endGlide.hold,
       scrollToEnd: animated => {
-        clock.onCommand(animated);
-
-        const target = getEndTarget({
-          platform: Platform.OS,
-          animated,
-          maxScroll: store.peek("maxScroll") ?? 0,
-        });
-
-        if (target === undefined) scrollRef.current?.scrollToEnd({ animated });
+        // Анимированный ход ведёт сам список: конец в это время может ехать.
+        if (animated) endGlide.start();
         else {
-          scrollRef.current?.scrollTo(
-            horizontal
-              ? { x: target, animated: true }
-              : { y: target, animated: true },
-          );
+          endGlide.stop();
+          scrollRef.current?.scrollToEnd({ animated: false });
         }
       },
       scrollToOffset: (offset, animated) => {
+        endGlide.stop();
         clock.onCommand(animated);
         scrollRef.current?.scrollTo(
           horizontal ? { x: offset, animated } : { y: offset, animated },
@@ -311,7 +318,7 @@ const AnchorListInner = <TItem,>(
       runtime.setAdapter(undefined);
       runtime.dispose();
     };
-  }, [runtime, store, scrollRef, scrollOffset, insetEnd, horizontal]);
+  }, [runtime, scrollRef, scrollOffset, insetEnd, endGlide, horizontal]);
 
   useImperativeHandle(
     ref,
@@ -427,14 +434,22 @@ const AnchorListInner = <TItem,>(
 
   useListSharedValues(store, scrollOffset, edgeGeometry);
 
-  // Внутренняя величина: наружу она не отдаётся, и общего зеркала у неё нет.
+  // Внутренние величины: наружу они не отдаются, и общего зеркала у них нет.
   useEffect(() => {
     edgeAlignInset.value = store.peek("alignInset") ?? 0;
+    edgeScrollAdjust.value = store.peek("scrollAdjust") ?? 0;
 
-    return store.listen("alignInset", value => {
-      edgeAlignInset.value = value;
-    });
-  }, [store, edgeAlignInset]);
+    const unsubscribes = [
+      store.listen("alignInset", value => {
+        edgeAlignInset.value = value;
+      }),
+      store.listen("scrollAdjust", value => {
+        edgeScrollAdjust.value = value;
+      }),
+    ];
+
+    return () => unsubscribes.forEach(unsubscribe => unsubscribe());
+  }, [store, edgeAlignInset, edgeScrollAdjust]);
   useEdgeSharedValues(scrollOffset, sharedValues, edgeGeometry, {
     startThreshold: runtimeProps.startReachedThreshold,
     endThreshold: runtimeProps.endReachedThreshold,
