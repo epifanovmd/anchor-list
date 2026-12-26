@@ -67,6 +67,7 @@ describe("useStickyAnchor", () => {
 
 describe("useStickyAnchor — что считается новым", () => {
   it.each([
+    ["место", { position: 60, size: 40, limit: 900 }],
     ["размер", { position: 100, size: 60, limit: 900 }],
     ["предел", { position: 100, size: 40, limit: 700 }],
   ])("%s якоря", (_, geometry) => {

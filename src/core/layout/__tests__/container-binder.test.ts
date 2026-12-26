@@ -306,3 +306,34 @@ describe("ContainerBinder — пиксельная сетка", () => {
     expect(nextTop - renderedBottom).toBe(0);
   });
 });
+
+describe("ContainerBinder — строка, оставшаяся в контейнере за кадром", () => {
+  it("едет вместе с раскладкой, меняет размер и подрезается", () => {
+    // Останься она на прежнем месте — легла бы поверх видимых.
+    const { binder, metrics, pool, store } = createBinder();
+    const seen: number[] = [];
+
+    bind(
+      binder,
+      [0, 1, 2, 3, 4].map(index => request(index)),
+    );
+
+    const id = pool.getContainerByKey("k1")!;
+
+    store.listenPosition("k1", position => seen.push(position));
+    metrics.setFixedSize("k0", 160);
+    metrics.setFixedSize("k1", 130);
+    binder.bind({
+      requests: [2, 3, 4].map(index => request(index)),
+      clipTop: 290,
+      clipEnd: 290 + SCROLL_LENGTH,
+      revision: 2,
+    });
+
+    expect(pool.getContainerByKey("k1")).toBe(id);
+    expect(store.peek(`containerPosition${id}`)).toBe(160);
+    expect(store.peek(`containerItemSize${id}`)).toBe(130);
+    expect(store.peek(`containerClipped${id}`)).toBe(true);
+    expect(seen).toEqual([160]);
+  });
+});

@@ -459,3 +459,52 @@ describe("useListScrollHandler", () => {
     });
   });
 });
+
+describe("пустоты по кадрам — на UI-потоке", () => {
+  const sample = (horizontal: boolean, offsets: number[]) => {
+    const counted = sharedValue({
+      frames: 0,
+      blankFrames: 0,
+      sumPx: 0,
+      maxPx: 0,
+    });
+    const handlers = useListScrollHandler({
+      blankProbe: {
+        // Нарисовано 0–900 и 1000–3000 из 5000.
+        coverage: sharedValue({
+          segments: [0, 900, 1000, 3000],
+          start: 0,
+          end: 5000,
+        }),
+        counted,
+      },
+      horizontal,
+      isDragging: sharedValue(false),
+      isMomentum: sharedValue(false),
+      onBeginDrag: jest.fn(),
+      onEndDrag: jest.fn(),
+      onMomentumEnd: jest.fn(),
+      onScroll: jest.fn(),
+      scrollOffset: sharedValue(0),
+    } as unknown as IAnchorListScrollHandlerOptions);
+
+    offsets.forEach(offset =>
+      handlers.onScroll(horizontal ? scrollToX(offset) : scrollTo(offset)),
+    );
+
+    return counted.value;
+  };
+
+  it.each([
+    ["вертикальный", false],
+    ["горизонтальный", true],
+  ])("%s список: каждый кадр сверяется с нарисованным", (_, horizontal) => {
+    // Целиком закрыт; дыра 100; округление в 3 точки — не дыра; дыра 500.
+    expect(sample(horizontal, [100, 500, 2303, 2800])).toEqual({
+      frames: 4,
+      blankFrames: 2,
+      sumPx: 600,
+      maxPx: 500,
+    });
+  });
+});

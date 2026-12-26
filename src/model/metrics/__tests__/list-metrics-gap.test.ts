@@ -178,7 +178,7 @@ describe("ListMetrics — правка на месте равна расклад
   it.each([
     ["общий зазор", false],
     ["свой зазор у каждой пары", true],
-  ])("%s: 300 случайных правок и замеров", (_, isOwnGap) => {
+  ])("%s: 300 случайных правок и замеров", (_name, isOwnGap) => {
     for (let seed = 1; seed <= 12; seed++) {
       const random = createRandom(seed);
       const metrics = createMetrics();
@@ -246,9 +246,9 @@ describe("ListMetrics — правка на месте равна расклад
         keys.forEach(key => fresh.setMeasuredSize(key, measured.get(key)!));
 
         expect(metrics.getTotalSize()).toBeCloseTo(fresh.getTotalSize(), 6);
-        keys.forEach((_, i) => {
+        keys.forEach((key, i) => {
           expect(metrics.getPosition(i)).toBeCloseTo(fresh.getPosition(i), 6);
-          expect(metrics.getSize(i)).toBe(fresh.getSize(i));
+          expect(metrics.getSize(i)).toBe(measured.get(key));
           expect(metrics.findIndexAtOffset(metrics.getPosition(i) + 1)).toBe(i);
         });
       }

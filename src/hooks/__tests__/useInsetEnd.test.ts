@@ -72,6 +72,7 @@ const setup = (
   const revealed = sharedValue(options.revealed ?? false);
   const scrollAdjust = sharedValue(0);
   const isDragging = sharedValue(false);
+  const isGliding = sharedValue(options.isGliding ?? false);
 
   const contentSize = sharedValue(CONTENT);
   const totalSize = sharedValue(options.contentHeight ?? CONTENT);
@@ -98,7 +99,7 @@ const setup = (
       isDragging,
       isMomentum: sharedValue(false),
       revealed,
-      isGliding: sharedValue(options.isGliding ?? false),
+      isGliding,
       scrollAdjust,
     });
 
@@ -130,6 +131,7 @@ const setup = (
     revealed,
     scrollAdjust,
     isDragging,
+    isGliding,
     contentSize,
     totalSize,
     result,
@@ -276,6 +278,39 @@ describe("useInsetEnd", () => {
     settle();
 
     expect(mockScrollTo).toHaveBeenLastCalledWith({}, 0, 1460, false);
+  });
+
+  it("нативный слой отстаёт на кадр — отступ идёт от своего, а не от него", () => {
+    // Иначе каждый кадр клавиатуры терялся бы ещё не применённый остаток, и
+    // контент к концу хода оставался бы ниже, чем должен.
+    const { insetEnd, scrollOffset, frame } = setup({ revealed: true });
+
+    scrollOffset.value = 1000;
+    frame();
+    for (const inset of [40, 90, 150]) {
+      insetEnd.value = inset;
+      frame();
+    }
+
+    expect(mockScrollTo).toHaveBeenLastCalledWith({}, 0, 1150, false);
+  });
+
+  it("ход к концу забрал ленту: отступ о своём остатке забывает", () => {
+    const stand = setup({ revealed: true });
+    const { insetEnd, isGliding, scrollOffset, frame, settle } = stand;
+
+    scrollOffset.value = 1000;
+    frame();
+    insetEnd.value = 60;
+    frame();
+    isGliding.value = true;
+    insetEnd.value = 40;
+    frame();
+    isGliding.value = false;
+    mockScrollTo.mockClear();
+    settle();
+
+    expect(mockScrollTo).not.toHaveBeenCalled();
   });
 
   it("палец забрал ленту — отступ считает от неё, а не от своего прошлого", () => {

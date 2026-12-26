@@ -404,7 +404,7 @@ describe("ItemSource — правка по частям равна полном�
       (_: IItem, index: number) => 10 + index,
     ],
   ])("%s от индекса пересчитывается у сдвинутых строк", (_, name, extract) => {
-    const extractors = {
+    const options = {
       keyExtractor: (item: IItem) => item.id,
       [name]: extract,
     };
@@ -412,13 +412,13 @@ describe("ItemSource — правка по частям равна полном�
     const metrics = new ListMetrics({ estimatedItemSize: 50 });
     const source = new ItemSource<IItem>({ metrics });
 
-    source.apply(tail, extractors);
-    source.apply([{ id: "new" }, ...tail], extractors);
+    source.apply(tail, options);
+    source.apply([{ id: "new" }, ...tail], options);
 
     const fresh = new ListMetrics({ estimatedItemSize: 50 });
     const full = new ItemSource<IItem>({ metrics: fresh });
 
-    full.apply([{ id: "new" }, ...tail], extractors);
+    full.apply([{ id: "new" }, ...tail], options);
     metrics.clearPending();
     expect(read(metrics)).toEqual(read(fresh));
     expect([0, 1, 2, 3].map(index => source.getType(index))).toEqual(
@@ -444,4 +444,31 @@ describe("ItemSource — правка по частям равна полном�
       ).toBe(name === "getItemType" ? "t20" : 20);
     },
   );
+});
+
+describe("ItemSource — большая пачка посреди списка", () => {
+  it("ждут замера строки у обоих её краёв, а не с одного", () => {
+    // Обе кромки вплотную к тому, на что смотрит пользователь.
+    const { metrics, source } = createSource();
+    const known = rows(10);
+
+    source.apply(known, extractors);
+    source.apply(
+      [...known.slice(0, 5), ...rows(100, "new"), ...known.slice(5)],
+      extractors,
+    );
+
+    const pending = metrics
+      .getPendingIndices()
+      .map(index => Number(metrics.getKey(index)!.slice(3)))
+      .sort((a, b) => a - b);
+
+    expect(pending).toHaveLength(32);
+    expect(pending.slice(0, 16)).toEqual(
+      Array.from({ length: 16 }, (_, i) => i),
+    );
+    expect(pending.slice(16)).toEqual(
+      Array.from({ length: 16 }, (_, i) => 84 + i),
+    );
+  });
 });

@@ -204,3 +204,22 @@ describe("createRuntimeProps — стартовая позиция из сним
     );
   });
 });
+
+describe("createRuntimeProps — плавное изменение размера", () => {
+  const durationOf = (animateItemResize?: boolean | { duration?: number }) =>
+    createRuntimeProps({
+      animateItemResize,
+      data: [],
+      estimatedItemSize: 50,
+      keyExtractor: String,
+      renderItem: () => null,
+    }).resizeDuration;
+
+  it("выключено, пока не попросили; длительность — своя или по умолчанию", () => {
+    expect(durationOf()).toBe(0);
+    expect(durationOf(false)).toBe(0);
+    expect(durationOf(true)).toBeGreaterThan(0);
+    expect(durationOf({})).toBe(durationOf(true));
+    expect(durationOf({ duration: 400 })).toBe(400);
+  });
+});

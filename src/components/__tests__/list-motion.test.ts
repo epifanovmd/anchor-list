@@ -69,6 +69,7 @@ const shared = <T>(value: T) => ({ value }) as SharedValue<T>;
 const ROW = 80;
 
 interface IStyle {
+  flexDirection?: string;
   marginBottom?: number;
   marginLeft?: number;
   marginTop?: number;
@@ -77,6 +78,7 @@ interface IStyle {
   height?: number;
   left?: number;
   top?: number;
+  zIndex?: number;
   transform?: { translateX?: number; translateY?: number }[];
 }
 
@@ -342,6 +344,7 @@ describe("плавное изменение размера на экране", (
 
     // Окно сдвинуто к началу на неоткрытое, содержимое — на столько же обратно.
     expect(topOf(slot!)).toBe(110);
+    expect(content!.flexDirection).toBe("column");
     expect(topOf(slot!) + topOf(content!)).toBe(200);
     expect(mockTimings).toEqual([{ to: -90, duration: 250 }]);
   });
@@ -357,6 +360,19 @@ describe("плавное изменение размера на экране", (
     expect(edge().marginTop).toBeUndefined();
     act(() => store.set("containerReveal0", 90));
     expect(edge()).toMatchObject({ marginBottom: 90, marginTop: -90 });
+    expect(edge().transform).toEqual([{ translateY: -0 }]);
+  });
+
+  it("за кадром строка подрезана по своей длине, в кадре — нет", () => {
+    const { bind, render, store } = setup();
+
+    bind(200);
+
+    const { styles } = render(row(250));
+
+    expect(styles()[0]!.height).toBeUndefined();
+    act(() => store.set("containerClipped0", true));
+    expect(styles()[0]!.height).toBe(ROW);
   });
 
   it("в горизонтальном списке — то же по X", () => {
@@ -368,6 +384,7 @@ describe("плавное изменение размера на экране", (
 
     act(() => store.set("containerReveal0", 90));
     expect(styles()[0]!.left).toBe(110);
+    expect(styles()[1]!.flexDirection).toBe("row");
     expect(styles().at(-1)).toMatchObject({ marginLeft: -90 });
     expect(styles().at(-1)!.transform).toEqual([{ translateX: -0 }]);
   });
@@ -400,6 +417,70 @@ describe("плавное изменение размера на экране", (
 
     act(() => store.set("containerItemKey0", "b"));
     expect(onItemCommitted).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("дата, прилипающая целиком", () => {
+  const DAY = { edge: "start" as const, indices: [0] };
+  const draw = (edge: AnchorListStickyEdge | null) => {
+    const stand = setup({ sticky: [DAY] });
+    let offset: SharedValue<number> | undefined;
+
+    // Лента ушла на 300 дальше строки.
+    stand.scrollOffset.value = 500;
+    stand.bind(200, "start");
+
+    const drawn = stand.render(
+      createElement(ListItemContainer, {
+        extraData: undefined,
+        id: 0,
+        renderItem: ({ stickyOffset }) => {
+          offset = stickyOffset;
+
+          return null;
+        },
+        resizeDuration: 250,
+      }),
+    );
+
+    if (edge === null) act(() => stand.store.set("containerSticky0", null));
+
+    return { ...stand, offset: () => offset, styles: drawn.styles };
+  };
+
+  it("едет к кромке вся строка, поверх соседей", () => {
+    const { offset, styles } = draw("start");
+
+    expect(topOf(styles()[0]!)).toBe(500);
+    expect(offset()!.value).toBe(300);
+    expect(styles()[0]!.zIndex).toBeGreaterThan(0);
+  });
+
+  it("переставшая быть якорем возвращается на место обычной строкой", () => {
+    const { offset, styles } = draw(null);
+
+    expect(topOf(styles()[0]!)).toBe(200);
+    expect(offset()).toBeUndefined();
+    expect(styles()[0]!.zIndex).toBeUndefined();
+  });
+
+  it("слой рисует копию активного якоря, а без него пуст", () => {
+    const { render, store } = setup({ sticky: [DAY] });
+    const renderItem = jest.fn((_: unknown) => null);
+
+    render(
+      createElement(ListStickyPin, {
+        config: DAY,
+        extraData: "extra",
+        renderItem,
+      }),
+    );
+    expect(renderItem).not.toHaveBeenCalled();
+    act(() => store.set("activeStickyStartIndex", 0));
+
+    expect(renderItem).toHaveBeenLastCalledWith(
+      expect.objectContaining({ extraData: "extra", index: 0, itemKey: "a" }),
+    );
   });
 });
 

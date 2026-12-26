@@ -195,6 +195,8 @@ describe("useScrollGlide", () => {
 
     expect(path[3]).toBeGreaterThan(1000);
     expect(path[3]).toBeLessThan(END);
+    // Трогается с места плавно, а не рывком.
+    expect(path[0]! - 1000).toBeLessThan(path[4]! - path[3]!);
     expect(isAscending(path)).toBe(true);
     expect(path.at(-1)).toBe(END);
     expect(glide.isGliding.value).toBe(false);
@@ -417,6 +419,36 @@ describe("useScrollGlide", () => {
     run(400);
     expect(glide.isGliding.value).toBe(false);
     expect(glide.isBusy()).toBe(false);
+  });
+
+  it("к строке выше едет вверх, а не через конец", () => {
+    const { glide, run } = setup();
+
+    glide.start(400);
+
+    expect(isAscending(run(300).reverse())).toBe(true);
+  });
+
+  it("прыжок посреди хода его отменяет", () => {
+    const { glide, run } = setup();
+
+    glide.start();
+    run(100);
+    glide.jump(300);
+
+    expect(run(FRAME_MS * 4)).toEqual([300, 300, 300, 300]);
+  });
+
+  it("прыжок к концу стоит у него, пока конец едет вместе со сдвигом", () => {
+    const { glide, run, scrollAdjust, scrollOffset, totalSize } = setup();
+
+    glide.jump();
+    run(FRAME_MS * 2);
+    totalSize.value = CONTENT + 90;
+    scrollAdjust.value = 90;
+    scrollOffset.value += 90;
+
+    expect(run(FRAME_MS * 2)).toEqual([END + 90, END + 90]);
   });
 
   it("цель ниже конца контента — встаёт у конца", () => {

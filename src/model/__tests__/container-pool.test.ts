@@ -211,3 +211,38 @@ describe("ContainerPool — строки, ушедшие из диапазона
     expect(result.released).toEqual([0]);
   });
 });
+
+describe("ContainerPool — прилипающая строка", () => {
+  const row = (index: number, stickyEdge: "start" | null = null) => ({
+    index,
+    key: `k${index}`,
+    type: "",
+    stickyEdge,
+  });
+  const locate = (key: string) => Number(key.slice(1));
+
+  it("контейнер обычной строки не забирает: рамка у неё другая", () => {
+    // Сменить рамку — пересоздать содержимое строки, вернувшейся в кадр.
+    const pool = new ContainerPool();
+
+    pool.allocate([row(0), row(1), row(2)], locate);
+
+    const before = pool.getContainerByKey("k0");
+
+    pool.allocate([row(1), row(2), row(3, "start")], locate);
+
+    expect(pool.getContainerByKey("k0")).toBe(before);
+    expect(pool.getContainerByKey("k3")).not.toBe(before);
+  });
+
+  it("далёкая дата диапазона не растягивает: строки рядом с ней отпускаются", () => {
+    const pool = new ContainerPool();
+    const page = (from: number) =>
+      Array.from({ length: 5 }, (_, i) => row(from + i));
+
+    pool.allocate(page(0), locate);
+    pool.allocate([row(0, "start"), ...page(300)], locate);
+
+    expect(pool.getContainerByKey("k2")).toBeUndefined();
+  });
+});
