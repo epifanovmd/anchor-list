@@ -2753,10 +2753,31 @@ describe("ListRuntime — дальний анимированный перехо
       list.runtime.setScroll(before + 2);
       expect(list.runtime.getScroll()).toBe(landed);
 
-      // Событие самого прыжка принимается, и дальше верят любому.
+      // Команда отступа, ушедшая до прыжка, доходит и после него: лента на кадр
+      // возвращается уже за подтверждением прыжка.
       list.runtime.setScroll(landed);
+      list.runtime.setScroll(before + 4);
+      expect(list.runtime.getScroll()).toBe(landed);
+
+      // Дальше верят любому событию.
+      jest.advanceTimersByTime(200);
       list.runtime.setScroll(before);
       expect(list.runtime.getScroll()).toBe(before);
+    });
+
+    it("ход назад сразу после прыжка движется, а не отсеивается", () => {
+      const list = openAt(14);
+      const before = list.runtime.getScroll();
+
+      list.runtime.scrollToKey({ key: "k9" });
+      for (let i = 0; i < 10 && list.runtime.getScroll() === before; i++) {
+        nextFrame();
+      }
+      list.runtime.setScroll(list.runtime.getScroll());
+      list.runtime.scrollToKey({ key: "k14", animated: true });
+      list.runtime.setScroll(before - 20);
+
+      expect(list.runtime.getScroll()).toBe(before - 20);
     });
 
     it("ход начинается через два кадра после просьбы", () => {

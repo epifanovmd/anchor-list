@@ -143,7 +143,7 @@ export const useScrollGlide = ({
         anchoredEndSpaceSize.value;
       // Сдвиг, случившийся до начала хода, в место старта уже входит.
       if (!wasGliding) ownShift.take();
-      knownShift.value = ownShift.pending.value;
+      knownShift.value = ownShift.state.value.pending;
       phase.value = GLIDING;
       time.value = 0;
       time.value = withTiming(1, { duration: GLIDE_MS, easing: t => t });
@@ -174,7 +174,7 @@ export const useScrollGlide = ({
     const next = resolveTargetShift({
       applied,
       known: knownShift.value,
-      pending: ownShift.pending.value,
+      pending: ownShift.state.value.pending,
     });
 
     knownShift.value = next.known;
@@ -242,8 +242,9 @@ export const useScrollGlide = ({
 
       if (
         target.value === TO_END &&
-        Math.abs(frame.base - baseAtStart.value - ownShift.pending.value) >
-          SAME_HEIGHT
+        Math.abs(
+          frame.base - baseAtStart.value - ownShift.state.value.pending,
+        ) > SAME_HEIGHT
       ) {
         begin(TO_END);
 
@@ -305,7 +306,7 @@ export const useScrollGlide = ({
         if (next === HELD) return;
 
         ownShift.take();
-        knownShift.value = ownShift.pending.value;
+        knownShift.value = ownShift.state.value.pending;
         target.value = to;
         requested.value = to === TO_END ? scrollOffset.value : to;
       })();

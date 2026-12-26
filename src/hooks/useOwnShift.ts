@@ -2,12 +2,13 @@ import { useCallback, useMemo } from "react";
 import type { SharedValue } from "react-native-reanimated";
 import { useSharedValue } from "react-native-reanimated";
 
-import { isShiftApplied } from "../core/scroll/own-shift";
+import type { IOwnShiftState } from "../core/scroll/own-shift";
+import { OWN_SHIFT_IDLE, takeOwnShift } from "../core/scroll/own-shift";
 
 /** Собственный сдвиг списка глазами того, кто ставит смещение каждый кадр. */
 export interface IOwnShift {
-  /** Сдвиг, который ещё не виден в смещении. */
-  pending: SharedValue<number>;
+  /** Учёт; `pending` в нём — сдвиг, который ещё не виден в смещении. */
+  state: SharedValue<IOwnShiftState>;
   /**
    * Забрать дошедший сдвиг; ноль — забирать нечего.
    *
@@ -17,65 +18,30 @@ export interface IOwnShift {
   take: (requested?: number) => number;
 }
 
-/**
- * Дольше сдвиг не ждём, мс.
- *
- * Нативный слой применяет его за кадр-другой. Не проявился — значит, был
- * учтён ещё до того, как его заметили; прибавь его теперь, и ход к сообщению
- * промахнулся бы ровно на него.
- */
-const SHIFT_TIMEOUT_MS = 60;
-
-/** Учёт собственного сдвига; само правило — в {@link isShiftApplied}. */
+/** Учёт собственного сдвига; само правило — в {@link takeOwnShift}. */
 export const useOwnShift = (
   scrollAdjust: SharedValue<number>,
   scrollOffset: SharedValue<number>,
 ): IOwnShift => {
-  const pending = useSharedValue(0);
-  const seen = useSharedValue(0);
-  const since = useSharedValue(0);
-  /** Смещение, на котором сдвиг заметили. */
-  const noticedAt = useSharedValue(0);
+  const state = useSharedValue(OWN_SHIFT_IDLE);
 
   const take = useCallback(
     (requested?: number) => {
       "worklet";
 
-      const now = Date.now();
+      const taken = takeOwnShift(state.value, {
+        adjust: scrollAdjust.value,
+        now: Date.now(),
+        requested,
+        scroll: scrollOffset.value,
+      });
 
-      if (scrollAdjust.value !== seen.value) {
-        pending.value += scrollAdjust.value - seen.value;
-        seen.value = scrollAdjust.value;
-        since.value = now;
-        noticedAt.value = scrollOffset.value;
-      }
+      state.value = taken.state;
 
-      const shift = pending.value;
-
-      if (shift === 0) return 0;
-
-      if (now - since.value > SHIFT_TIMEOUT_MS) {
-        pending.value = 0;
-
-        return 0;
-      }
-
-      if (
-        !isShiftApplied({
-          requested: requested ?? noticedAt.value,
-          scroll: scrollOffset.value,
-          shift,
-        })
-      ) {
-        return 0;
-      }
-
-      pending.value = 0;
-
-      return shift;
+      return taken.shift;
     },
-    [scrollAdjust, scrollOffset, pending, seen, since, noticedAt],
+    [scrollAdjust, scrollOffset, state],
   );
 
-  return useMemo(() => ({ pending, take }), [pending, take]);
+  return useMemo(() => ({ state, take }), [state, take]);
 };

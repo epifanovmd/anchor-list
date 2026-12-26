@@ -1,4 +1,10 @@
-import { isShiftApplied, resolveTargetShift } from "../own-shift";
+import type { IOwnShiftFrame } from "../own-shift";
+import {
+  isShiftApplied,
+  OWN_SHIFT_IDLE,
+  resolveTargetShift,
+  takeOwnShift,
+} from "../own-shift";
 
 describe("isShiftApplied", () => {
   const base = { requested: 1000, shift: 260 };
@@ -48,5 +54,62 @@ describe("resolveTargetShift", () => {
     expect(
       resolveTargetShift({ applied: 0, known: -146, pending: -146 }).known,
     ).toBe(-146);
+  });
+});
+
+describe("takeOwnShift", () => {
+  const play = (frames: IOwnShiftFrame[]) => {
+    let state = OWN_SHIFT_IDLE;
+
+    return frames.map(frame => {
+      const taken = takeOwnShift(state, frame);
+
+      state = taken.state;
+
+      return taken.shift;
+    });
+  };
+  const requested = 11070.5;
+
+  it("сдвиг забирается один раз — когда виден в смещении", () => {
+    expect(
+      play([
+        { adjust: -18, now: 0, requested, scroll: requested },
+        { adjust: -18, now: 16, requested, scroll: requested - 18 },
+        { adjust: -18, now: 32, requested: requested - 18, scroll: 11052.5 },
+      ]),
+    ).toEqual([0, -18, 0]);
+  });
+
+  it("дошёл раньше, чем о нём узнали, — не теряется", () => {
+    // Журнал с занятого телефона: нативный слой сдвинул ленту, ход вернул её на
+    // прежнюю цель, и только потом пришёл сигнал. Строка вставала на 18 выше.
+    expect(
+      play([
+        { adjust: 0, now: 0, requested, scroll: requested },
+        { adjust: 0, now: 16, requested, scroll: 11052.6 },
+        { adjust: -17.9, now: 32, requested, scroll: requested },
+        { adjust: -17.9, now: 48, requested: 11052.6, scroll: 11052.6 },
+      ]),
+    ).toEqual([0, 0, -17.9, 0]);
+  });
+
+  it("чужое расхождение за сдвиг не принимается", () => {
+    expect(
+      play([
+        { adjust: 0, now: 0, requested, scroll: requested - 60 },
+        { adjust: -18, now: 16, requested, scroll: requested },
+      ]),
+    ).toEqual([0, 0]);
+  });
+
+  it("не проявился вовремя — забывается", () => {
+    expect(
+      play([
+        { adjust: 40, now: 0, requested, scroll: requested },
+        { adjust: 40, now: 100, requested, scroll: requested },
+        { adjust: 40, now: 116, requested, scroll: requested + 40 },
+      ]),
+    ).toEqual([0, 0, 0]);
   });
 });

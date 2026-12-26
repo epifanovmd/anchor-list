@@ -205,7 +205,7 @@ const MIN_DIRECTION_PX = 1;
 const NO_INDICES: number[] = [];
 /** Дольше стольких кадров переход не ждёт замеров своих строк. */
 const LANDING_MAX_FRAMES = 6;
-/** Дольше событие о прыжке не ждём: нативный слой мог его и не прислать, мс. */
+/** Столько после прыжка ещё приходят события со старого места, мс. */
 const JUMP_EVENT_MS = 150;
 /** Сколько после подмены данных переход считается её частью, мс. */
 const LOST_SCREEN_MS = 50;
@@ -249,7 +249,7 @@ export class ListRuntime<TItem> {
   private approachedEnd = false;
   /** Свойство платформы: пропы обновляются без него. */
   private readonly clampsEachCommit: boolean;
-  /** Прыжок, событие о котором ещё не пришло. */
+  /** Недавний прыжок: события с места до него ещё могут прийти. */
   private jumped: { from: number; to: number; until: number } | undefined;
   /** Смещение и сдвиг, с которыми нативный слой примет ещё не ушедший коммит. */
   private uncommitted: { offset: number; adjust: number } | undefined;
@@ -1422,6 +1422,9 @@ export class ListRuntime<TItem> {
 
     if (target === undefined) return;
 
+    // Новый ход может вести и обратно: его события — уже не запоздавшие.
+    this.jumped = undefined;
+
     const near = this.getNearOffset(target);
     const path = this.getPathIndices(
       near ?? this.scroll + this.getContentOrigin(),
@@ -1662,16 +1665,15 @@ export class ListRuntime<TItem> {
 
     if (jumped === undefined) return false;
 
-    if (
-      Date.now() < jumped.until &&
-      Math.abs(offset - jumped.from) < Math.abs(offset - jumped.to)
-    ) {
-      return true;
+    if (Date.now() >= jumped.until) {
+      this.jumped = undefined;
+
+      return false;
     }
 
-    this.jumped = undefined;
-
-    return false;
+    // Подтверждение прыжка ожидания не снимает: команда отступа, отправленная до
+    // него, доходит и после — лента на кадр возвращается, пока её не поправят.
+    return Math.abs(offset - jumped.from) < Math.abs(offset - jumped.to);
   }
 
   /**
