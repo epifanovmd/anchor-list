@@ -1,5 +1,23 @@
 # Changelog
 
+# [3.6.0](https://github.com/epifanovmd/anchor-list/compare/v3.5.0...v3.6.0) (2026-12-26)
+
+
+### Bug Fixes
+
+* **example:** замер сдвига на Android не принимает рассинхрон за движение ([8fdeb6b](https://github.com/epifanovmd/anchor-list/commit/8fdeb6b31f5d8cc33d17a9ee2b41f872ced5117c))
+* **layout:** вставка между строками с зазором не роняет низ чата на этот зазор ([268c3fd](https://github.com/epifanovmd/anchor-list/commit/268c3fd82a602c3d54a11835082961c3ed4e69e7))
+* **layout:** короткий чат не дёргается при вставке, удалении и ходе клавиатуры ([14ac0a1](https://github.com/epifanovmd/anchor-list/commit/14ac0a153f21a805f256477a12a0a30fcffc47fe))
+* **layout:** повторно открытый список с sizeCache уезжал на первом жесте ([1bc82c7](https://github.com/epifanovmd/anchor-list/commit/1bc82c75089d02aae196a83bf43d8e376946c4e3))
+* **layout:** сообщение при открытой клавиатуре не подбрасывает короткий чат ([bf65e9e](https://github.com/epifanovmd/anchor-list/commit/bf65e9ed59b30b5d6bc2cbca6a527ea56c94de43))
+* слоты списка принимают обычный FC, порог конца описан в долях вьюпорта ([333ff6b](https://github.com/epifanovmd/anchor-list/commit/333ff6b737b8538d949e06ac03d4e76af41c46bf))
+
+
+### Features
+
+* **example:** восемь стендов вместо пятнадцати и настройка на каждый проп ([e4c8fbb](https://github.com/epifanovmd/anchor-list/commit/e4c8fbb1794791b426850f00447cd1053ded5d3d))
+* **example:** вставка и удаление посреди видимой области в любом месте ленты ([10d2ad0](https://github.com/epifanovmd/anchor-list/commit/10d2ad0060f71baa964083d260efc3c38d4287f1))
+
 # [3.5.0](https://github.com/epifanovmd/anchor-list/compare/v3.4.1...v3.5.0) (2026-12-26)
 
 
