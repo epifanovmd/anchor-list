@@ -1,5 +1,19 @@
 # Changelog
 
+# [3.7.0](https://github.com/epifanovmd/anchor-list/compare/v3.6.0...v3.7.0) (2026-12-26)
+
+
+### Bug Fixes
+
+* **mvcp:** вставка сразу после открытия держит строку на месте ([14831c8](https://github.com/epifanovmd/anchor-list/commit/14831c89497de8e268e040c262eaf19cb8374c82))
+* **perf:** на Android замер не принимает законный сдвиг и монтирование за рывок ([d581371](https://github.com/epifanovmd/anchor-list/commit/d58137161432410e8fa114b097c4e97341e40c76))
+* **scroll:** переход к сообщению при открытой клавиатуре не уводит его под неё ([548f135](https://github.com/epifanovmd/anchor-list/commit/548f1353609cef97df7b35d9c52117b30f444eb8))
+
+
+### Features
+
+* **perf:** замер видит экран — рывки, путь данных, переходы и кадры UI-потока ([4acaa2a](https://github.com/epifanovmd/anchor-list/commit/4acaa2a304e9c31a0c2e9266e99e1228e0a2a4f2))
+
 # [3.6.0](https://github.com/epifanovmd/anchor-list/compare/v3.5.0...v3.6.0) (2026-12-26)
 
 
