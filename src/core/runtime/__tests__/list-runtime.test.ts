@@ -4223,6 +4223,40 @@ describe("ListRuntime — плавное изменение размера", () 
     expect(stand.store.peek(`containerClipped${id}`)).toBe(true);
   });
 
+  it.each([
+    ["плавно", DURATION],
+    ["без анимации", 0],
+  ])(
+    "вставка между строками с зазором у конца, %s: низ не проседает",
+    async (_, resizeDuration) => {
+      // Зазор новой строки сдвигал низ до её замера, замер возвращал только
+      // высоту, и остаток лента доезжала анимацией: вниз и обратно.
+      const stand = createStand({ gap: 8, resizeDuration });
+
+      stand.toEnd();
+      stand.wait(60);
+
+      const place = () => stand.topOf("m39") + stand.shiftOf("m39");
+      const before = place();
+
+      stand.store.listen("totalSize", () =>
+        expect(stand.store.peek("totalSize")).not.toBe(40 * ROW + 40 * 8),
+      );
+      await stand.change(
+        current => [
+          ...current.slice(0, 38),
+          { id: "m1300", size: 0 },
+          ...current.slice(38),
+        ],
+        { m1300: ROW },
+      );
+      expect(place()).toBeCloseTo(before, 3);
+      stand.wait(30);
+
+      expect(stand.topOf("m39") + ROW).toBeCloseTo(SCROLL_LENGTH, 1);
+    },
+  );
+
   it("новое сообщение у конца и история сверху приезжают скроллом, как прежде", async () => {
     const stand = createStand();
 

@@ -83,7 +83,7 @@ export class ListMetrics {
     });
     this.positions = new PrefixPositions({
       getCount: () => this.index.getCount(),
-      getSize: index => this.resolveSize(index),
+      getSize: index => this.resolveSlot(index),
       getGap: index => getGapAt(this.gaps, index),
     });
   }
@@ -214,7 +214,7 @@ export class ListMetrics {
   /** Размер, объявленный пропом: элемент не участвует в измерении. */
   setFixedSize(key: string, size: number): void {
     const index = this.index.getIndexByKey(key);
-    const before = index === undefined ? 0 : this.getSize(index);
+    const before = index === undefined ? 0 : this.getSlot(index);
 
     if (!this.sizes.setFixed(key, size)) return;
 
@@ -234,7 +234,7 @@ export class ListMetrics {
   setMeasuredSize(key: string, size: number): boolean {
     const index = this.index.getIndexByKey(key);
     const type = index === undefined ? "" : this.index.getType(index);
-    const before = index === undefined ? 0 : this.getSize(index);
+    const before = index === undefined ? 0 : this.getSlot(index);
     // До первого замера типа его строки оценены догадкой из пропа. Этот замер
     // задаёт им среднее — размеры меняются разом по всему списку, и кэш позиций
     // обязан узнать об этом явно: молча изменившийся размер он бы не заметил.
@@ -267,7 +267,7 @@ export class ListMetrics {
   /** Пометить появившийся элемент: до измерения он не занимает места. */
   markPending(key: string): void {
     const index = this.index.getIndexByKey(key);
-    const before = index === undefined ? 0 : this.getSize(index);
+    const before = index === undefined ? 0 : this.getSlot(index);
 
     if (!this.sizes.markPending(key)) return;
 
@@ -309,22 +309,56 @@ export class ListMetrics {
     for (const key of cleared) {
       const index = this.index.getIndexByKey(key);
 
-      if (index !== undefined) this.applyResize(index, 0);
+      if (index !== undefined) this.applyResize(index, -this.getOwnGap(index));
     }
   }
 
   /** Размер элемента: измеренный, объявленный или оценочный. */
   getSize(index: number): number {
-    const size = this.resolveSize(index);
+    // Строка, ждущая замера, для всех, кроме позиций, нулевая.
+    return Math.max(0, this.getSlot(index));
+  }
+
+  /** Сколько строка занимает в позициях; см. {@link resolveSlot}. */
+  private getSlot(index: number): number {
+    const slot = this.resolveSlot(index);
     const cached = this.positions.getCachedSize(index);
 
     // Общий кэш измерений мог пополнить соседний список: позиции посчитаны по
     // прежнему размеру, и строка легла бы поверх следующей.
-    if (cached !== undefined && Math.abs(cached - size) > SIZE_DRIFT) {
-      this.positions.resize(index, size - cached);
+    if (cached !== undefined && Math.abs(cached - slot) > SIZE_DRIFT) {
+      this.positions.resize(index, slot - cached);
     }
 
-    return size;
+    return slot;
+  }
+
+  /**
+   * Место строки в позициях: её размер, а у ждущей замера — минус свой зазор.
+   *
+   * Зазор появляется вместе с данными, а высота — с замером. Учтённый раньше
+   * высоты, он сдвигал соседей дважды: у конца чата низ проседал на зазор, а
+   * потом лента возвращала его анимацией. Вычтенный здесь, он приходит вместе с
+   * высотой — одним сдвигом.
+   */
+  private resolveSlot(index: number): number {
+    const key = this.index.getKey(index);
+
+    return key !== undefined && this.sizes.isPending(key)
+      ? -this.getOwnGap(index)
+      : this.resolveSize(index);
+  }
+
+  /**
+   * Зазор, который строка добавляет в список.
+   *
+   * У первой перед ней зазора нет, но общий всё равно её: он ложится между ней
+   * и прежней первой.
+   */
+  private getOwnGap(index: number): number {
+    return typeof this.gaps === "number"
+      ? this.gaps
+      : getGapAt(this.gaps, index);
   }
 
   /** Размер из источника, без сверки с посчитанными позициями. */
@@ -354,7 +388,8 @@ export class ListMetrics {
 
   /** Полная высота всех элементов, без шапки, подвала и распорок. */
   getTotalSize(): number {
-    return this.positions.getTotal();
+    // Ждут все строки — вычтен зазор, которого в сумме нет.
+    return Math.max(0, this.positions.getTotal());
   }
 
   /** Индекс элемента по ключу; undefined — ключа нет в данных. */
@@ -387,6 +422,6 @@ export class ListMetrics {
   private applyResize(index: number | undefined, before: number): void {
     if (index === undefined) return;
 
-    this.positions.resize(index, this.resolveSize(index) - before);
+    this.positions.resize(index, this.resolveSlot(index) - before);
   }
 }
