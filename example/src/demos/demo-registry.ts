@@ -11,6 +11,7 @@ import { LiveChatDemo } from "./LiveChatDemo";
 import { LiveStateDemo } from "./LiveStateDemo";
 import { PinnedAnchorsDemo } from "./PinnedAnchorsDemo";
 import { RestorePositionDemo } from "./RestorePositionDemo";
+import { SendCollapseDemo } from "./SendCollapseDemo";
 import { SizeCacheDemo } from "./SizeCacheDemo";
 import { StreamingDemo } from "./StreamingDemo";
 import { ThroughputDemo } from "./ThroughputDemo";
@@ -19,6 +20,7 @@ import { ThroughputDemo } from "./ThroughputDemo";
 export type DemoId =
   | "live-chat"
   | "streaming"
+  | "send-collapse"
   | "restore-position"
   | "size-cache"
   | "endless-feed"
@@ -68,6 +70,14 @@ export const DEMOS: IDemoEntry[] = [
       "maintainScrollAtEnd",
     ],
     screen: StreamingDemo,
+  },
+  {
+    id: "send-collapse",
+    title: "Отправка многострочного",
+    description:
+      "Поле схлопывается, пока в ленту встаёт сообщение: оно обязано оказаться целиком над панелью",
+    covers: ["insetEnd", "maintainScrollAtEnd"],
+    screen: SendCollapseDemo,
   },
   {
     id: "restore-position",

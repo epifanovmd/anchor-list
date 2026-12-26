@@ -12,6 +12,7 @@ export * from "./LiveChatDemo";
 export * from "./LiveStateDemo";
 export * from "./PinnedAnchorsDemo";
 export * from "./RestorePositionDemo";
+export * from "./SendCollapseDemo";
 export * from "./SizeCacheDemo";
 export * from "./StreamingDemo";
 export * from "./ThroughputDemo";
