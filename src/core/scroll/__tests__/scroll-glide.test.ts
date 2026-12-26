@@ -3,9 +3,9 @@ import {
   easeRetarget,
   getEndOffset,
   getGlideOffset,
-} from "../end-glide";
+} from "../scroll-glide";
 
-describe("ход к концу", () => {
+describe("ход ленты", () => {
   const geometry = { baseHeight: 5000, insetEnd: 144, scrollLength: 700 };
 
   it("конец считается вместе с отступом, у короткого контента — ноль", () => {

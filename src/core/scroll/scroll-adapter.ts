@@ -10,12 +10,6 @@ export interface IScrollAdapter {
   scrollToOffset: (offset: number, animated: boolean) => void;
   /** Фактическое смещение нативного скролла — нужно сверке компенсации. */
   getOffset?: () => number;
-  /**
-   * Нативный слой ещё ведёт анимацию прошлой команды.
-   *
-   * Нужно там, где мгновенный скролл её не отменяет; без него — отменяет.
-   */
-  isAnimating?: () => boolean;
   /** Сколько низа вьюпорта занято не списком; без него — нисколько. */
   getInsetEnd?: () => number;
   /**

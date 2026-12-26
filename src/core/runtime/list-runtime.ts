@@ -207,8 +207,6 @@ const NO_INDICES: number[] = [];
 const LANDING_MAX_FRAMES = 6;
 /** Сколько после подмены данных переход считается её частью, мс. */
 const LOST_SCREEN_MS = 50;
-/** Дольше стольких кадров переход не ждёт чужой анимации. */
-const LANDING_ANIMATION_FRAMES = 30;
 /** Сколько после перехода строка цели держится на месте при замерах выше, мс. */
 const LANDED_HOLD_MS = 600;
 /** На сколько каждый замер над целью продлевает удержание, мс. */
@@ -247,6 +245,10 @@ export class ListRuntime<TItem> {
   private readonly resize: ResizeTransition;
   /** Рост принят на подъезде к концу: доехала ли лента, станет ясно в покое. */
   private approachedEnd = false;
+  /** Смещение и сдвиг, с которыми нативный слой примет ещё не ушедший коммит. */
+  private uncommitted: { offset: number; adjust: number } | undefined;
+  /** Ленту ведёт жест или его инерция — до первого покоя. */
+  private isDriven = false;
   /** Сдвиг, с которым строки разложены в дереве. */
   private boundHeldShift = 0;
   /** До этого времени размеры меняет поворот экрана, а не содержимое. */
@@ -418,10 +420,7 @@ export class ListRuntime<TItem> {
 
     this.edges = new EdgeThresholds(this.edgeOptions());
     this.maintainAtEnd = new MaintainScrollAtEnd(this.maintainOptions());
-    this.programmatic = new ProgrammaticScroll({
-      adapter,
-      getMaxScroll: () => this.store.peek("maxScroll") ?? 0,
-    });
+    this.programmatic = new ProgrammaticScroll({ adapter });
     this.highlight = new ItemHighlight({
       store,
       getIndexByKey: key => this.metrics.getIndexByKey(key),
@@ -861,9 +860,20 @@ export class ListRuntime<TItem> {
       this.mvcp.capture("данные");
     }
 
+    const isAnimated = dataChanged && this.canAnimateLayout();
+
     if (sourceChanged) {
       const visible = this.getVisibleKeys();
 
+      this.uncommitted = {
+        offset: this.scroll + this.getContentOrigin(),
+        adjust: this.store.peek("scrollAdjust") ?? 0,
+      };
+      // Коммит с этими данными уйдёт в конце задачи: дальше считать от него.
+      setTimeout(() => {
+        this.uncommitted = undefined;
+      }, 0);
+      if (isAnimated) this.resize.captureLayout();
       this.items.apply(props.data, props);
       this.watchLostScreen(visible);
     }
@@ -878,11 +888,14 @@ export class ListRuntime<TItem> {
       this.requestRevision++;
     }
 
-    if (maintainData) {
-      this.restoreVisiblePosition("данные");
-    } else {
-      this.calculateItemsInView();
-    }
+    this.store.batch(() => {
+      const clamped = this.measureClamp(() => {
+        if (maintainData) this.restoreVisiblePosition("данные");
+        else this.calculateItemsInView();
+      });
+
+      if (isAnimated) this.resize.apply(clamped);
+    });
 
     this.endSpace.update();
     this.checkThresholds();
@@ -930,18 +943,33 @@ export class ListRuntime<TItem> {
     );
   }
 
-  /** Ленту держат или уводят от конца. */
-  private isLeavingEnd(): boolean {
-    // Список сам ведёт ленту в другое место. Признак «у конца» в это время ещё
-    // прежний: его обновит событие, а замеры новых строк приходят раньше.
-    const isHeadingAway =
+  /** Список сам ведёт ленту в другое место — не к концу. */
+  private isHeadingAway(): boolean {
+    // Признак «у конца» в это время ещё прежний: его обновит событие, а замеры
+    // новых строк приходят раньше.
+    return (
       this.landing !== undefined ||
-      (this.programmatic.isActive() && !this.programmatic.isTargetingEnd());
+      (this.programmatic.isActive() && !this.programmatic.isTargetingEnd())
+    );
+  }
 
+  /** Пока ход к концу ждал кадра, ленту увели: жестом, инерцией, переходом. */
+  private isTakenAway(): boolean {
     return (
       this.touching ||
-      isHeadingAway ||
-      (!this.atRest &&
+      (this.isDriven && this.scrollDirection < 0) ||
+      this.isHeadingAway()
+    );
+  }
+
+  /** Ленту держат или уводят от конца. */
+  private isLeavingEnd(): boolean {
+    return (
+      this.touching ||
+      this.isHeadingAway() ||
+      // Вниз ленту везёт и нижний отступ: клавиатура закрылась, поле схлопнулось.
+      // Без жеста это не уход от конца, и прилипание обязано работать.
+      (this.isDriven &&
         this.scrollDirection < 0 &&
         !this.programmatic.isActive() &&
         !this.maintainAtEnd.isActive())
@@ -972,6 +1000,9 @@ export class ListRuntime<TItem> {
    * обработка — одно и то же.
    */
   setScroll(offset: number, time: number = Date.now()): void {
+    // Событие — уже другая задача: коммит с прошлыми данными ушёл.
+    this.uncommitted = undefined;
+
     // Событие отправлено до применения компенсации: его смещение уже устарело,
     // и принять его — значит откатить только что сделанный сдвиг. Проверяется
     // до подмены смещения: речь именно об этом событии.
@@ -1133,6 +1164,7 @@ export class ListRuntime<TItem> {
       this.scrollDirection = 0;
       this.store.set("velocity", 0);
       this.atRest = true;
+      if (!this.touching) this.isDriven = false;
       this.visibleFirst = false;
       if (this.landing === undefined) this.path = [];
       // Запас подрезки снимается вместе с движением: пересчёт нужен, чтобы
@@ -1149,6 +1181,7 @@ export class ListRuntime<TItem> {
     // раньше первого события скролла.
     this.atRest = false;
     this.touching = true;
+    this.isDriven = true;
     this.approachedEnd = false;
     // Нативный слой читает точки снапа, когда палец отпускает экран: к этому
     // моменту они должны быть посчитаны по тому, что измерилось в полёте.
@@ -1239,12 +1272,6 @@ export class ListRuntime<TItem> {
     this.cancelLanding();
     this.releaseLanded();
 
-    if (!animated && this.isNativeAnimating()) {
-      this.startLanding({ resolve: () => offset, indices: NO_INDICES });
-
-      return;
-    }
-
     if (animated) {
       this.glideTo(
         // Путь меряется в пределах контента, а команда уходит как просили: где
@@ -1279,10 +1306,7 @@ export class ListRuntime<TItem> {
 
     const indices = this.getLandingIndices(maxScroll);
 
-    if (
-      indices.some(index => !this.isBuffered(index)) ||
-      this.isNativeAnimating()
-    ) {
+    if (indices.some(index => !this.isBuffered(index))) {
       this.startLanding({
         resolve: getMax,
         indices,
@@ -1359,8 +1383,7 @@ export class ListRuntime<TItem> {
       if (
         key !== undefined &&
         (indices.some(i => !this.isBuffered(i)) ||
-          Date.now() < this.lostScreenUntil ||
-          (!animated && this.isNativeAnimating()))
+          Date.now() < this.lostScreenUntil)
       ) {
         this.releaseLanded();
         this.startLanding({ resolve: resolveTarget, indices, hold: true });
@@ -1617,11 +1640,6 @@ export class ListRuntime<TItem> {
     wait();
   }
 
-  /** Нативный слой ещё ведёт свою анимацию: мгновенный скролл она перебьёт. */
-  private isNativeAnimating(): boolean {
-    return this.adapter?.isAnimating?.() ?? false;
-  }
-
   /**
    * Перенести раскладку на место прыжка вместе с командой.
    *
@@ -1672,13 +1690,7 @@ export class ListRuntime<TItem> {
         // переезда хватает кадра: нативный слой узнаёт о замерах следующим.
         const wait = landing.isGlide ? 1 : LANDING_MIN_FRAMES;
 
-        // Свой сдвиг ещё в пути — нативный слой сбил бы им начатую анимацию.
-        const isShifting =
-          landing.isGlide &&
-          this.mvcp.isSettling() &&
-          landing.frames < LANDING_MAX_FRAMES;
-
-        if (landing.frames < landing.landed + wait || isShifting) {
+        if (landing.frames < landing.landed + wait) {
           this.scheduleLandingFrame();
 
           return;
@@ -1699,8 +1711,7 @@ export class ListRuntime<TItem> {
 
       if (
         landing.frames < (landing.isGlide ? 1 : LANDING_MIN_FRAMES) ||
-        (unmeasured && landing.frames < LANDING_MAX_FRAMES) ||
-        (this.isNativeAnimating() && landing.frames < LANDING_ANIMATION_FRAMES)
+        (unmeasured && landing.frames < LANDING_MAX_FRAMES)
       ) {
         this.scheduleLandingFrame();
 
@@ -1974,13 +1985,9 @@ export class ListRuntime<TItem> {
     const index = this.metrics.getIndexByKey(key);
 
     if (
-      !this.props.resizeDuration ||
       index === undefined ||
-      !this.metrics.hasMeasured(key) ||
-      this.store.peek("readyToRender") !== true ||
-      this.landing !== undefined ||
-      Date.now() < this.landedUntil ||
-      Date.now() < this.reflowUntil
+      !(this.metrics.hasMeasured(key) || this.isInsertedBetween(index)) ||
+      !this.canAnimateLayout()
     ) {
       return false;
     }
@@ -1991,6 +1998,35 @@ export class ListRuntime<TItem> {
       top < this.scroll + this.scrollLength &&
       top + this.metrics.getSize(index) > this.scroll
     );
+  }
+
+  /** Показывать ли смену раскладки плавно: не посреди перехода и не при повороте. */
+  private canAnimateLayout(): boolean {
+    return (
+      !!this.props.resizeDuration &&
+      this.store.peek("readyToRender") === true &&
+      this.landing === undefined &&
+      Date.now() >= this.landedUntil &&
+      Date.now() >= this.reflowUntil
+    );
+  }
+
+  /**
+   * Новая строка встаёт между видимыми.
+   *
+   * Соседи раздвигаются под неё, как под выросшую. Пришедшей сверху или снизу
+   * это не касается: у той своё движение — удержание позиции или доезд к концу.
+   */
+  private isInsertedBetween(index: number): boolean {
+    if (index <= this.range.start) return false;
+
+    for (let i = index + 1; i <= this.range.end; i++) {
+      const key = this.items.getKey(i);
+
+      if (key !== undefined && !this.metrics.isPending(key)) return true;
+    }
+
+    return false;
   }
 
   /**
@@ -2038,7 +2074,8 @@ export class ListRuntime<TItem> {
     return (
       this.props.maintainScrollAtEnd &&
       !this.isLeavingEnd() &&
-      this.metrics.hasMeasured(key) &&
+      (this.metrics.hasMeasured(key) ||
+        this.isInsertedBetween(this.metrics.getIndexByKey(key) ?? 0)) &&
       (this.store.peek("isWithinMaintainScrollAtEndThreshold") ?? false)
     );
   }
@@ -2433,7 +2470,7 @@ export class ListRuntime<TItem> {
       adapter: () => this.adapter,
       enabled: this.props.maintainScrollAtEnd,
       animated: this.props.maintainScrollAtEndAnimated,
-      getExpectedOffset: () => this.scroll + this.getContentOrigin(),
+      isTakenAway: () => this.isTakenAway(),
       isLayoutPending: () =>
         this.scheduler.isPending() ||
         this.metrics.getPendingIndices().length > 0,
@@ -2464,28 +2501,16 @@ export class ListRuntime<TItem> {
       // известно лишь до замера — ждущих строк здесь уже нет. И на броске замер
       // якорь не снимает, и проходить через компенсацию не за чем — это стоило бы
       // двух привязок вместо одной ради сдвига, которого не было.
-      let clamped: number;
+      const clamped = this.measureClamp(() => {
+        if (this.mvcp.isArmed()) {
+          this.restoreVisiblePosition("размер");
+          this.mergeUncommitted();
+        } else {
+          this.catchUpLiveScroll();
+          this.calculateItemsInView();
+        }
+      });
 
-      if (this.mvcp.isArmed()) {
-        const offset = this.scroll + this.getContentOrigin();
-        const adjust = this.store.peek("scrollAdjust") ?? 0;
-
-        this.restoreVisiblePosition("размер");
-        clamped =
-          this.scroll +
-          this.getContentOrigin() -
-          offset -
-          ((this.store.peek("scrollAdjust") ?? 0) - adjust);
-      } else {
-        this.catchUpLiveScroll();
-        this.calculateItemsInView();
-        clamped = Math.min(
-          0,
-          (this.store.peek("maxScroll") ?? 0) -
-            this.scroll -
-            this.getContentOrigin(),
-        );
-      }
       this.resize.apply(clamped);
     });
 
@@ -2506,6 +2531,52 @@ export class ListRuntime<TItem> {
       listPerf.count("flush");
       listPerf.sample("flushMs", perfNow() - startedAt);
     }
+  }
+
+  /**
+   * Разложить строки и узнать, сколько смещения сдвинет сам нативный слой.
+   *
+   * Он зажимает его, когда контент стал короче. Плавному переходу эту часть
+   * нужно знать: в собственный сдвиг списка она не входит.
+   */
+  private measureClamp(layout: () => void): number {
+    const { store } = this;
+    const isArmed = this.mvcp.isArmed();
+    const offset = this.scroll + this.getContentOrigin();
+    const adjust = store.peek("scrollAdjust") ?? 0;
+
+    layout();
+
+    const next = this.scroll + this.getContentOrigin();
+
+    return isArmed
+      ? next - offset - ((store.peek("scrollAdjust") ?? 0) - adjust)
+      : Math.min(0, (store.peek("maxScroll") ?? 0) - next);
+  }
+
+  /**
+   * Пересчитать сдвиг, если данные и замеры уйдут одним коммитом.
+   *
+   * После смены данных список рассчитывал, что смещение зажмёт нативный слой:
+   * контент стал короче. Но в том же коммите выросла другая строка — для
+   * нативного слоя контент короче не становился, и зажимать ему нечего. Без
+   * поправки под последним сообщением оставалась дыра.
+   */
+  private mergeUncommitted(): void {
+    const { uncommitted, store } = this;
+
+    if (uncommitted === undefined) return;
+
+    const adjust = store.peek("scrollAdjust") ?? 0;
+    const native =
+      Math.min(uncommitted.offset, store.peek("maxScroll") ?? Infinity) +
+      adjust -
+      uncommitted.adjust;
+    const missing = this.scroll + this.getContentOrigin() - native;
+
+    if (Math.abs(missing) < 1) return;
+
+    this.mvcp.release(missing, this.scroll - missing);
   }
 
   /**

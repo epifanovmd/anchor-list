@@ -55,8 +55,8 @@ const setup = (
     inset?: number;
     revealed?: boolean;
     horizontal?: boolean;
-    /** Лента едет к концу или вот-вот поедет. */
-    isHeadingToEnd?: boolean;
+    /** Лента едет к цели или вот-вот поедет. */
+    isGliding?: boolean;
   } = {},
 ) => {
   mockReactions.length = 0;
@@ -65,6 +65,7 @@ const setup = (
   const insetEnd = sharedValue(options.inset ?? 0);
   const scrollOffset = sharedValue(0);
   const revealed = sharedValue(options.revealed ?? false);
+  const scrollAdjust = sharedValue(0);
 
   // Хук зовётся из дерева: внутри он держит `useMemo`, а тому нужен рендер.
   const Probe = () => {
@@ -83,7 +84,8 @@ const setup = (
       isDragging: sharedValue(false),
       isMomentum: sharedValue(false),
       revealed,
-      isHeadingToEnd: sharedValue(options.isHeadingToEnd ?? false),
+      isGliding: sharedValue(options.isGliding ?? false),
+      scrollAdjust,
     });
 
     return null;
@@ -100,7 +102,7 @@ const setup = (
     }
   };
 
-  return { insetEnd, scrollOffset, revealed, frame };
+  return { insetEnd, scrollOffset, revealed, scrollAdjust, frame };
 };
 
 /** Флаг, по которому React считает окружение тестовым. */
@@ -137,12 +139,40 @@ describe("useInsetEnd", () => {
     expect(mockScrollTo).not.toHaveBeenCalled();
   });
 
+  it("не стирает сдвиг, которым список удержал позицию", () => {
+    // Сообщение у конца выросло, пока поле схлопывалось: список сдвинул ленту на
+    // 260, а отступ следующим кадром ставил её обратно от своего прошлого места.
+    const { insetEnd, scrollOffset, scrollAdjust, frame } = setup({
+      inset: 128,
+      revealed: true,
+    });
+    const asked = () => mockScrollTo.mock.calls.at(-1)?.[2] as number;
+
+    scrollOffset.value = 1000;
+    frame();
+    insetEnd.value = 118;
+    frame();
+    expect(asked()).toBe(990);
+
+    // Попросили, но нативный слой ещё не применил: прибавлять рано.
+    scrollOffset.value = 990;
+    scrollAdjust.value = 260;
+    insetEnd.value = 108;
+    frame();
+    expect(asked()).toBe(980);
+
+    scrollOffset.value = 1240;
+    insetEnd.value = 98;
+    frame();
+    expect(asked()).toBe(1230);
+  });
+
   it("уступает ходу к концу: поле ввода схлопнулось вместе с отправкой", () => {
     // Отступ ехал за панелью и вёз ленту вниз, а прокрутка к новому сообщению в
     // это время шла вверх — сообщение оставалось под панелью.
     const { insetEnd, scrollOffset, frame } = setup({
       inset: 144,
-      isHeadingToEnd: true,
+      isGliding: true,
       revealed: true,
     });
 

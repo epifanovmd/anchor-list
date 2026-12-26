@@ -415,6 +415,8 @@ interface IAnchorListMaintainVisibleContentPosition<TItem> {
 ### `animateItemResize?: boolean | IAnchorListItemResizeAnimation`
 
 Плавно менять размер строк: раскрытие текста, правка, ответ, растущий по частям.
+Так же плавно соседи раздвигаются под строку, вставшую между видимыми, и съезжаются
+на место удалённой.
 
 ```ts
 interface IAnchorListItemResizeAnimation {

@@ -13,6 +13,7 @@ import {
   INSETS_SETTLE_EVENT,
 } from "../debug";
 import { debugClock, debugFlag, logFromWorklet } from "../debug/debug-worklet";
+import { useOwnShift } from "./useOwnShift";
 
 /** Что нужно знать про низ списка, чтобы разложить его на UI-потоке. */
 export interface IInsetEndOptions {
@@ -63,12 +64,14 @@ export interface IInsetEndOptions {
    */
   revealed: SharedValue<boolean>;
   /**
-   * Лента едет к концу: смещением распоряжается ход, а он учитывает отступ сам.
+   * Лента едет к цели: смещением распоряжается ход, а он учитывает отступ сам.
    *
    * Двигай его и отступ — схлопнувшееся поле ввода увозило бы вниз ленту,
    * которая должна подняться к новому сообщению.
    */
-  isHeadingToEnd: SharedValue<boolean>;
+  isGliding: SharedValue<boolean>;
+  /** Собственный сдвиг списка: он двигает смещение помимо отступа. */
+  scrollAdjust: SharedValue<number>;
 }
 
 /** Конечная кромка списка на UI-потоке. */
@@ -113,7 +116,8 @@ export const useInsetEnd = ({
   isDragging,
   isMomentum,
   revealed,
-  isHeadingToEnd,
+  isGliding,
+  scrollAdjust,
 }: IInsetEndOptions): IInsetEnd => {
   const alignOffset = useSharedValue(0);
   const alignMotion = useSharedValue(0);
@@ -126,6 +130,7 @@ export const useInsetEnd = ({
   /** Смещение, на котором список настаивает, и признак «нативный не подтвердил». */
   const desiredScroll = useSharedValue(0);
   const pending = useSharedValue(false);
+  const ownShift = useOwnShift(scrollAdjust, scrollOffset);
   const debug = debugFlag("insets");
   const clock = debugClock();
 
@@ -139,6 +144,8 @@ export const useInsetEnd = ({
         anchoredEndSpaceSize.value,
       length: scrollLength.value,
       placedInset: alignInset?.value,
+      // Сдвиг надо заметить сразу, пока он ещё в пути.
+      adjust: scrollAdjust.value,
     }),
     ({ inset, base, length, placedInset }) => {
       // До первой раскладки решать не о чем: вьюпорта ещё нет. Место под
@@ -167,8 +174,12 @@ export const useInsetEnd = ({
       // Пока палец на экране или идёт инерция, позицией управляет жест, и
       // накопленное смещение к ней уже не относится.
       const owned = isDragging.value || isMomentum.value;
-      const from =
-        pending.value && !owned ? desiredScroll.value : scrollOffset.value;
+      const isRiding = pending.value && !owned;
+      const shift = ownShift.take(isRiding ? desiredScroll.value : undefined);
+
+      if (isRiding) desiredScroll.value += shift;
+
+      const from = isRiding ? desiredScroll.value : scrollOffset.value;
 
       const layout = resolveInsetEnd({
         scroll: from,
@@ -224,7 +235,7 @@ export const useInsetEnd = ({
       // показу отступ уже учтён, и лишнего движения не будет.
       if (!revealed.value) return;
 
-      if (isHeadingToEnd.value) {
+      if (isGliding.value) {
         pending.value = false;
 
         return;
@@ -254,6 +265,8 @@ export const useInsetEnd = ({
 
         return;
       }
+
+      desiredScroll.value += ownShift.take(desiredScroll.value);
 
       if (
         Math.abs(desiredScroll.value - scrollOffset.value) < INSET_END_EPSILON

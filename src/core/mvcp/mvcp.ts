@@ -78,6 +78,8 @@ export class MaintainVisibleContentPosition {
   private armed = false;
   /** Высота строк на момент снятия, если держится низ, а не строка. */
   private heldEnd: number | undefined;
+  /** Высота строк на момент снятия опоры. */
+  private sizeAtCapture = 0;
   /** Недоведённая доля точки — дожимается следующим проходом. */
   private residual = 0;
 
@@ -123,9 +125,16 @@ export class MaintainVisibleContentPosition {
    * остаться последнее, а не первое на экране.
    */
   capture(_reason: string, toEnd = false): void {
-    if (this.armed) return;
+    if (this.armed) {
+      // Первой в пачке могла измериться посторонняя строка вверху. Если вместе с
+      // ней выросла строка у конца, держать всё равно надо низ.
+      if (toEnd) this.heldEnd ??= this.sizeAtCapture;
 
-    this.heldEnd = toEnd ? this.options.metrics.getTotalSize() : undefined;
+      return;
+    }
+
+    this.sizeAtCapture = this.options.metrics.getTotalSize();
+    this.heldEnd = toEnd ? this.sizeAtCapture : undefined;
 
     listPerf.count("mvcpCapture");
     this.armed = true;

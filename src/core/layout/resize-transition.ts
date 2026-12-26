@@ -4,6 +4,8 @@ import { MEASURE_OFFSCREEN } from "./container-placement";
 
 /** Ниже этого сдвига место считается прежним, px. */
 const SAME_PLACE = 0.01;
+/** Меньший сдвиг не стоит перехода: это округление позиций, px. */
+const MIN_MOVE = 1;
 
 /** Зависимости плавного изменения размера. */
 export interface IResizeTransitionOptions {
@@ -54,6 +56,7 @@ export class ResizeTransition {
   private readonly grown = new Map<string, number>();
   /** Строки, которые обязаны остаться смонтированными, пока едут. */
   private kept: string[] = [];
+  private keptBefore: string[] = [];
   private readonly revealing = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -84,20 +87,25 @@ export class ResizeTransition {
     return indices;
   }
 
+  /** Запомнить, где строки стоят сейчас: раскладка вот-вот сменится. */
+  captureLayout(): void {
+    if (this.before !== undefined) return;
+
+    this.before = this.getPlaces();
+    this.keptBefore = this.kept;
+    // Уже для ближайшей раскладки: она и отобрала бы контейнеры у тех, кого
+    // выталкивает за экран. Набор пополняется, а не заменяется: строка, уезжающая
+    // с прошлой порции, ещё в кадре.
+    this.kept = [...new Set([...this.kept, ...this.options.getVisibleKeys()])];
+  }
+
   /**
    * Запомнить изменение размера — до того, как оно применено.
    *
    * @param delta на сколько изменится размер.
    */
   capture(key: string, delta: number): void {
-    if (this.before === undefined) {
-      this.before = this.getPlaces();
-      // Набор пополняется, а не заменяется: строка, уезжающая с прошлой порции,
-      // ещё в кадре.
-      this.kept = [
-        ...new Set([...this.kept, ...this.options.getVisibleKeys()]),
-      ];
-    }
+    this.captureLayout();
 
     this.grown.set(key, (this.grown.get(key) ?? 0) + delta);
     // Сжавшаяся строка уже показывает короткое содержимое: резать нечего, а окно,
@@ -128,6 +136,17 @@ export class ResizeTransition {
       .sort((a, b) => a.index - b.index);
 
     this.before = undefined;
+
+    // Ни одна строка с места не сдвинулась: пришла история или сообщение в
+    // конец. Держать нечего — у них своё движение.
+    if (
+      this.grown.size === 0 &&
+      moves.every(({ moved }) => Math.abs(moved) < MIN_MOVE)
+    ) {
+      this.kept = this.keptBefore;
+
+      return;
+    }
 
     for (const [key, { index }] of after) {
       const id = pool.getContainerByKey(key)!;

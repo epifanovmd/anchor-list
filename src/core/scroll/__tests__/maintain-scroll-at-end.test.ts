@@ -6,7 +6,7 @@ const createMaintain = (
   options: {
     enabled?: boolean;
     animated?: boolean;
-    getExpectedOffset?: () => number;
+    isTakenAway?: () => boolean;
   } = {},
 ) => {
   const store = new ListStore();
@@ -26,7 +26,7 @@ const createMaintain = (
     adapter: () => adapter,
     enabled: options.enabled ?? true,
     animated: options.animated ?? false,
-    getExpectedOffset: options.getExpectedOffset,
+    isTakenAway: options.isTakenAway,
   });
 
   store.set("isWithinMaintainScrollAtEndThreshold", true);
@@ -50,34 +50,17 @@ describe("MaintainScrollAtEnd", () => {
   });
 
   it.each([
-    ["ещё в пути", 0],
-    ["применён не весь", 12],
-    ["применён", 20],
-  ])("собственный сдвиг списка доезд не отменяет: %s", (_, applied) => {
-    // Удержание сдвинуло ленту на 20 тем же проходом, что и просьба доехать.
-    // Прими список этот сдвиг за палец — доезд отменял бы сам себя.
-    const { maintain, adapter, drag } = createMaintain({
-      getExpectedOffset: () => 120,
-    });
-
-    drag(100);
-    maintain.run();
-    drag(100 + applied);
-    nextFrame();
-
-    expect(adapter.scrollToEnd).toHaveBeenCalledTimes(1);
-  });
-
-  it("отступ, поехавший вместе с отправкой, доезд не отменяет", () => {
-    // Поле схлопнулось, и отступ успел сдвинуть ленту вниз. Это не палец.
-    let inset = 144;
+    ["удержание сдвинуло ленту к концу", 1268],
+    ["отступ повёз её за схлопнувшимся полем", 976],
+    ["контент стал короче, и смещение зажалось", 792],
+  ])("%s — доезд не отменяется", (_, offset) => {
+    // Всё это происходит в том же кадре, что и отправка. Прими список своё
+    // движение за палец — доезд отменял бы сам себя.
     const { maintain, adapter, drag } = createMaintain();
 
-    adapter.getInsetEnd = () => inset;
     drag(1000);
     maintain.run();
-    inset = 120;
-    drag(976);
+    drag(offset);
     nextFrame();
 
     expect(adapter.scrollToEnd).toHaveBeenCalledTimes(1);
@@ -90,19 +73,6 @@ describe("MaintainScrollAtEnd", () => {
     maintain.run();
 
     expect(adapter.holdEnd).toHaveBeenCalledTimes(1);
-  });
-
-  it("палец поверх собственного сдвига отменяет", () => {
-    const { maintain, adapter, drag } = createMaintain({
-      getExpectedOffset: () => 120,
-    });
-
-    drag(100);
-    maintain.run();
-    drag(60);
-    nextFrame();
-
-    expect(adapter.scrollToEnd).not.toHaveBeenCalled();
   });
 
   it("молчит, пока проп не задан", () => {
@@ -141,10 +111,13 @@ describe("MaintainScrollAtEnd", () => {
   });
 
   it("отменяется, если за кадр пользователь увёл список от конца", () => {
-    const { maintain, adapter, drag } = createMaintain();
+    let isTakenAway = false;
+    const { maintain, adapter } = createMaintain({
+      isTakenAway: () => isTakenAway,
+    });
 
     maintain.run();
-    drag(-400);
+    isTakenAway = true;
     nextFrame();
 
     // Иначе ленту выдёргивает из-под пальца.

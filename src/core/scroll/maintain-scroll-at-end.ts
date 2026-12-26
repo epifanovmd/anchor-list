@@ -6,15 +6,6 @@ import type { ScrollAdapterRef } from "./scroll-adapter";
 const ANIMATED_SETTLE_MS = 500;
 
 /**
- * Насколько смещение может измениться само по себе, px.
- *
- * Отличает «пользователь увёл список» от округлений раскладки: палец за кадр
- * сдвигает список на единицы пикселей, а рост контента снизу смещение не меняет
- * вовсе.
- */
-const USER_MOVE_EPSILON = 1;
-
-/**
  * Сколько кадров ждать, пока применится раскладка новых строк.
  *
  * Обычно хватает одного: замер приходит вместе с коммитом. Предел нужен на
@@ -37,10 +28,10 @@ export interface IMaintainScrollAtEndOptions {
    */
   isLayoutPending?: () => boolean;
   /**
-   * Смещение, каким оно станет, когда нативный слой применит уже запрошенные
-   * сдвиги; без него сдвигов не бывает.
+   * Ленту увели от конца, пока ход ждал своего кадра: жестом, его инерцией или
+   * переходом в другое место.
    */
-  getExpectedOffset?: () => number;
+  isTakenAway?: () => boolean;
 }
 
 /**
@@ -52,7 +43,7 @@ export interface IMaintainScrollAtEndOptions {
  * Какие проблемы решает:
  * - скролл откладывается на следующий кадр: к этому моменту новый контент уже
  *   разложен, и конец списка посчитан по фактическим размерам, а не по оценкам;
- * - на этом кадре условие перепроверяется — если пользователь успел отвести
+ * - на этом кадре условие перепроверяется — если пользователь уводит
  *   список от конца, прилипание отменяется, чтобы не выдёргивать ленту у него
  *   из-под пальца;
  * - запросы одного кадра сливаются: пачка сообщений не должна давать пачку
@@ -69,9 +60,6 @@ export class MaintainScrollAtEnd {
   private layoutWaits = 0;
   /** Смещение на момент запроса — по нему видно, тронул ли список пользователь. */
   private offsetAtRequest = 0;
-  /** Сдвиг самого списка, который к запросу ещё не применён. */
-  private ownShift = 0;
-  private insetAtRequest = 0;
   private scheduledFrame: number | undefined;
   private settleTimeout: ReturnType<typeof setTimeout> | undefined;
 
@@ -133,10 +121,6 @@ export class MaintainScrollAtEnd {
       this.phase = "pending";
       this.layoutWaits = 0;
       this.offsetAtRequest = this.options.adapter()?.getOffset?.() ?? 0;
-      this.ownShift =
-        (this.options.getExpectedOffset?.() ?? this.offsetAtRequest) -
-        this.offsetAtRequest;
-      this.insetAtRequest = this.options.adapter()?.getInsetEnd?.() ?? 0;
       if (this.options.animated) this.options.adapter()?.holdEnd?.();
       this.clearScheduled();
       this.schedule();
@@ -173,27 +157,10 @@ export class MaintainScrollAtEnd {
     const offset = adapter()?.getOffset?.() ?? this.offsetAtRequest;
     const drift = offset - this.offsetAtRequest;
 
-    // За кадр пользователь мог увести список от конца — прилипание отменяется.
-    // Сравнивается именно смещение, а не флаг «у конца»: тот к этому моменту
-    // уже погашен самой добавленной строкой, и по нему «пользователь ушёл» и
-    // «внизу добавилось» неразличимы. Смещение же меняет только пользователь —
-    // или прошлый доезд, и тогда о жесте скажет {@link cancel}.
-    // Свой сдвиг тоже меняет смещение: сколько его успело примениться за кадр,
-    // неизвестно, поэтому годится всё от нуля до него целиком.
-    // Отступ — тоже: поле ввода схлопывается вместе с отправкой и везёт ленту.
-    const insetShift =
-      (adapter()?.getInsetEnd?.() ?? this.insetAtRequest) - this.insetAtRequest;
-    const isMoved =
-      drift <
-        Math.min(0, this.ownShift) +
-          Math.min(0, insetShift) -
-          USER_MOVE_EPSILON ||
-      drift >
-        Math.max(0, this.ownShift) +
-          Math.max(0, insetShift) +
-          USER_MOVE_EPSILON;
-
-    if (!this.following && isMoved) {
+    // Решает жест, а не смещение: за этот кадр ленту двигает и сам список —
+    // удержанием позиции, нижним отступом, концом, который стал ближе, — и по
+    // смещению своё движение от чужого не отличить.
+    if (!this.following && this.options.isTakenAway?.()) {
       logScrollAtEnd({
         phase: "отменено",
         wasAtEnd: true,

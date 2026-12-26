@@ -33,10 +33,10 @@ import {
 import {
   useBlankProbe,
   useEdgeSharedValues,
-  useEndGlide,
   useInsetEnd,
   useListScrollHandler,
   useListSharedValues,
+  useScrollGlide,
 } from "../hooks";
 import { ListContextProvider, ListStore } from "../model";
 import type {
@@ -63,7 +63,6 @@ import { ListContainers } from "./ListContainers";
 import { ListInsetEndSpace } from "./ListInsetEndSpace";
 import { ListScrollAdjust } from "./ListScrollAdjust";
 import { ListStickyOverlay } from "./ListStickyOverlay";
-import { createScrollAnimationClock } from "./scroll-animation-clock";
 import { getScrollIndicatorInsets } from "./scroll-indicator";
 import { omitManagedScrollViewProps } from "./scroll-view-props";
 import { withEdgeInset } from "./sticky-placement";
@@ -224,7 +223,7 @@ const AnchorListInner = <TItem,>(
     );
   }, [contentContainerStyle]);
 
-  const endGlide = useEndGlide({
+  const glide = useScrollGlide({
     insetEnd,
     totalSize: edgeTotalSize,
     contentOrigin: edgeContentOrigin,
@@ -253,7 +252,8 @@ const AnchorListInner = <TItem,>(
     isDragging,
     isMomentum,
     revealed: isRevealed,
-    isHeadingToEnd: endGlide.isHeadingToEnd,
+    isGliding: glide.isGliding,
+    scrollAdjust: edgeScrollAdjust,
   });
 
   /**
@@ -289,24 +289,33 @@ const AnchorListInner = <TItem,>(
   });
 
   useEffect(() => {
-    const clock = createScrollAnimationClock(Platform.OS);
-
     runtime.setAdapter({
-      isAnimating: clock.isAnimating,
-      holdEnd: endGlide.hold,
+      holdEnd: glide.hold,
+      // Анимированный ход ведёт сам список: и конец, и отступ в это время могут
+      // ехать. Мгновенный прыжок делает нативный слой — он идёт в ряд с
+      // раскладкой, которую только что закоммитили.
       scrollToEnd: animated => {
-        // Анимированный ход ведёт сам список: конец в это время может ехать.
-        if (animated) endGlide.start();
-        else {
-          endGlide.stop();
-          scrollRef.current?.scrollToEnd({ animated: false });
+        if (animated) {
+          glide.start();
+
+          return;
         }
+
+        glide.jump(true);
+        scrollRef.current?.scrollToEnd({ animated: false });
       },
       scrollToOffset: (offset, animated) => {
-        endGlide.stop();
-        clock.onCommand(animated);
+        if (animated) {
+          glide.start(offset);
+
+          return;
+        }
+
+        glide.jump(false);
         scrollRef.current?.scrollTo(
-          horizontal ? { x: offset, animated } : { y: offset, animated },
+          horizontal
+            ? { x: offset, animated: false }
+            : { y: offset, animated: false },
         );
       },
       // Резинка у начала — не позиция: расчёт видит кромку, а не перелёт.
@@ -318,7 +327,7 @@ const AnchorListInner = <TItem,>(
       runtime.setAdapter(undefined);
       runtime.dispose();
     };
-  }, [runtime, scrollRef, scrollOffset, insetEnd, endGlide, horizontal]);
+  }, [runtime, scrollRef, scrollOffset, insetEnd, glide, horizontal]);
 
   useImperativeHandle(
     ref,

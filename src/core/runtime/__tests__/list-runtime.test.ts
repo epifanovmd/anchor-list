@@ -3607,40 +3607,6 @@ describe("ListRuntime — мгновенный переход", () => {
       expect(store.peek("concealed")).toBeFalsy();
     });
   });
-
-  it("ждёт, пока закончится своя анимация: Android её не отменяет", () => {
-    // Мгновенный скролл поверх идущей анимации она же и перебивает: лента
-    // уезжала туда, куда ехала, — в конец, мимо цели перехода.
-    const { runtime, adapter } = createRuntime(rows(1000), measuredProps);
-    let animating = true;
-
-    adapter.isAnimating = () => animating;
-    jest.advanceTimersByTime(2000);
-    runtime.scrollToKey({ key: "k500" });
-    for (let frame = 0; frame < 12; frame++) nextFrame();
-
-    expect(adapter.scrollToOffset).not.toHaveBeenCalled();
-
-    animating = false;
-    nextFrame();
-    nextFrame();
-
-    expect(adapter.scrollToOffset).toHaveBeenCalledTimes(1);
-  });
-
-  it("жест отменяет переход, ждущий анимацию", () => {
-    const { runtime, adapter } = createRuntime(rows(1000), measuredProps);
-
-    adapter.isAnimating = () => true;
-    jest.advanceTimersByTime(2000);
-    runtime.scrollToKey({ key: "k500" });
-    nextFrame();
-    runtime.onGestureBegin();
-    adapter.isAnimating = () => false;
-    for (let frame = 0; frame < 12; frame++) nextFrame();
-
-    expect(adapter.scrollToOffset).not.toHaveBeenCalled();
-  });
 });
 
 describe("ListRuntime — серия вставок над экраном", () => {
@@ -3979,16 +3945,23 @@ describe("ListRuntime — плавное изменение размера", () 
     let adjusted = store.peek("scrollAdjust") ?? 0;
 
     (adapter.getOffset as jest.Mock).mockImplementation(() => native.offset);
-    store.listen("scrollAdjust", value => {
+    /** Всё, что изменилось в одном коммите, нативный слой видит разом. */
+    let deferred = false;
+    const settleNative = () => {
       // Порядок как на устройстве: смещение зажато по новой длине контента ещё
       // до того, как к нему прибавлен сдвиг распорки.
+      const next = store.peek("scrollAdjust") ?? 0;
+
       native.offset = Math.min(native.offset, store.peek("maxScroll") ?? 0);
-      native.offset += (value ?? 0) - adjusted;
-      adjusted = value ?? 0;
+      native.offset += next - adjusted;
+      adjusted = next;
+    };
+
+    store.listen("scrollAdjust", () => {
+      if (!deferred) settleNative();
     });
-    // Контент стал короче — нативный слой сам зажимает смещение по его концу.
-    store.listen("maxScroll", value => {
-      native.offset = Math.min(native.offset, value ?? 0);
+    store.listen("maxScroll", () => {
+      if (!deferred) settleNative();
     });
 
     const sizes = new Map<string, number>();
@@ -4057,6 +4030,21 @@ describe("ListRuntime — плавное изменение размера", () 
         runtime.setItemSize(key, size);
         await Promise.resolve();
       },
+      /** Данные и замеры одним коммитом, как после `setState`. */
+      change: async (
+        next: (current: IRow[]) => IRow[],
+        measured: Record<string, number> = {},
+      ) => {
+        for (const key of Object.keys(measured)) sizes.set(key, measured[key]!);
+        data = next(data);
+        deferred = true;
+        runtime.setProps(createProps(data, overrides));
+        measure();
+        await Promise.resolve();
+        await Promise.resolve();
+        deferred = false;
+        settleNative();
+      },
       insert: (extra: IRow[]) => {
         data = [...data, ...extra];
         runtime.setProps(createProps(data, overrides));
@@ -4121,6 +4109,87 @@ describe("ListRuntime — плавное изменение размера", () 
 
     expect(stand.store.peek(`containerReveal${id}`)).toBe(0);
     expect(stand.store.peek(`containerClipped${id}`)).toBe(false);
+  });
+
+  it("правка и удаление соседа одним коммитом: у конца ни дыры, ни нахлёста", async () => {
+    // Удаление укорачивает контент, и список ждал, что смещение зажмёт нативный
+    // слой. Но в том же коммите сосед вырос, контент стал длиннее прежнего —
+    // зажимать было нечего, и под последней строкой оставалась дыра.
+    const stand = createStand();
+
+    await stand.change(current => current.filter(row => row.id !== "m38"), {
+      m36: ROW + 260,
+    });
+
+    expect(stand.topOf("m39") + ROW).toBeCloseTo(SCROLL_LENGTH, 1);
+  });
+
+  it("удаление видимой строки: соседи съезжаются, а не прыгают", async () => {
+    const stand = createStand();
+    const keys = stand.visible().filter(key => key !== "m37");
+    const before = drawn(stand, keys);
+
+    await stand.change(current => current.filter(row => row.id !== "m37"));
+
+    drawn(stand, keys).forEach((top, i) =>
+      expect(top).toBeCloseTo(before[i]!, 3),
+    );
+    expect(stand.topOf("m39") + ROW).toBeCloseTo(SCROLL_LENGTH, 1);
+  });
+
+  it("вставка между видимыми: соседи раздвигаются, новая открывается", async () => {
+    const stand = createStand({}, { offset: 800 });
+    const keys = stand.visible();
+    const before = drawn(stand, keys);
+
+    await stand.change(
+      current => [
+        ...current.slice(0, 13),
+        { id: "m1300", size: 0 },
+        ...current.slice(13),
+      ],
+      { m1300: ROW },
+    );
+    stand.wait(1);
+
+    drawn(stand, keys).forEach((top, i) =>
+      expect(top).toBeCloseTo(before[i]!, 3),
+    );
+    const id = stand.containerOf("m1300");
+
+    expect(stand.store.peek(`containerReveal${id}`)).toBe(ROW);
+    expect(stand.store.peek(`containerClipped${id}`)).toBe(true);
+  });
+
+  it("новое сообщение у конца и история сверху приезжают скроллом, как прежде", async () => {
+    const stand = createStand();
+
+    await stand.change(current => [...current, { id: "m900", size: 0 }]);
+    stand.wait(2);
+    expect(stand.shiftOf("m39")).toBe(0);
+
+    await stand.change(current => [
+      ...Array.from({ length: 20 }, (_, i) => ({
+        id: `m${1000 + i}`,
+        size: 0,
+      })),
+      ...current,
+    ]);
+    stand.wait(2);
+    expect(stand.shiftOf("m39")).toBe(0);
+  });
+
+  it("подмена данных целиком не анимируется", async () => {
+    const stand = createStand();
+
+    await stand.change(() =>
+      Array.from({ length: 40 }, (_, i) => ({ id: `m${500 + i}`, size: 0 })),
+    );
+    stand.wait(3);
+
+    expect(
+      stand.visible().every(key => Math.abs(stand.shiftOf(key)) < 0.01),
+    ).toBe(true);
   });
 
   it("новая порция посреди перехода не сдвигает строки скачком", async () => {
@@ -4264,6 +4333,23 @@ describe("ListRuntime — плавное изменение размера", () 
     expect(
       Math.abs(stand.topOf("m39") + ROW + 40.4 - SCROLL_LENGTH),
     ).toBeLessThan(1);
+  });
+
+  it.each([
+    ["последнее сообщение выросло", "m39", ROW + 120],
+    ["строка выше экрана уточнилась", "m30", ROW + 40],
+  ])("отступ везёт ленту вниз, а %s: низ держится", async (_, key, size) => {
+    // Клавиатура закрывается, и смещение едет к началу. Список принимал это за
+    // пользователя, уходящего от конца, и отключал прилипание.
+    const stand = createStand();
+
+    stand.scrollBy(-20);
+    await stand.resize(key, size);
+    stand.wait(2);
+
+    const left = stand.store.peek("maxScroll")! - stand.offset();
+
+    expect(left).toBeCloseTo(20, 0);
   });
 
   it("палец у самого конца рост не перехватывает", async () => {
