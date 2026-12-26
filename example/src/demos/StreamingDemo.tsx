@@ -49,7 +49,7 @@ export const StreamingDemo: FC<IStreamingDemoProps> = ({ onBack }) => {
   const listRef = useRef<IAnchorListRef>(null);
   const chat = useStreamChat();
   const { rows, dayIndices, botIndices, isStreaming, ask, stop, toggle } = chat;
-  const { reset } = chat;
+  const { reset, removeOne, insertOne } = chat;
   const [isSmooth, setSmooth] = useState(true);
   const isAtEnd = useSharedValue(true);
   const bottomInset = useBottomInset();
@@ -113,6 +113,8 @@ export const StreamingDemo: FC<IStreamingDemoProps> = ({ onBack }) => {
           />
           <ActionChip title={"Новый чат"} onPress={handleShort} />
           <ActionChip title={"Длинный чат"} onPress={handleLong} />
+          <ActionChip title={"Удалить"} onPress={removeOne} />
+          <ActionChip title={"Вставить"} onPress={insertOne} />
         </ChipRow>
         <ToggleRow
           title={"Плавно менять размер"}

@@ -22,6 +22,10 @@ export interface IStreamChat extends IStreamFeed {
   ask: (words?: number) => void;
   stop: () => void;
   toggle: (id: string) => void;
+  /** Удалить сообщение посреди экрана. */
+  removeOne: () => void;
+  /** Сообщение, пришедшее с опозданием: встаёт между видимыми. */
+  insertOne: () => void;
   reset: (count?: number) => void;
 }
 
@@ -108,6 +112,27 @@ export const useStreamChat = (): IStreamChat => {
     [patch],
   );
 
+  const removeOne = useCallback(
+    () =>
+      setMessages(current =>
+        current.filter((_, i) => i !== current.length - 3),
+      ),
+    [],
+  );
+  const insertOne = useCallback(() => {
+    const seq = nextId.current++;
+
+    setMessages(current => [
+      ...current.slice(0, -2),
+      {
+        id: `i${seq}`,
+        own: seq % 2 === 0,
+        text: createWords(seq, 9).join(" "),
+      },
+      ...current.slice(-2),
+    ]);
+  }, []);
+
   const reset = useCallback(
     (count = HISTORY_LENGTH) => {
       stop();
@@ -118,5 +143,14 @@ export const useStreamChat = (): IStreamChat => {
 
   const feed = useMemo(() => buildStreamFeed(messages), [messages]);
 
-  return { ...feed, isStreaming, ask, stop, toggle, reset };
+  return {
+    ...feed,
+    isStreaming,
+    ask,
+    stop,
+    toggle,
+    removeOne,
+    insertOne,
+    reset,
+  };
 };
