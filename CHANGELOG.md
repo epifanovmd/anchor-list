@@ -1,5 +1,21 @@
 # Changelog
 
+# [3.5.0](https://github.com/epifanovmd/anchor-list/compare/v3.4.1...v3.5.0) (2026-12-26)
+
+
+### Bug Fixes
+
+* **scroll:** клавиатура, правка и удаление не сбивают ленту с места ([a5e9047](https://github.com/epifanovmd/anchor-list/commit/a5e90472059a84e98b6003b8a033868b9c2478e0))
+* **scroll:** многострочное сообщение после отправки оставалось под панелью ([e43150e](https://github.com/epifanovmd/anchor-list/commit/e43150ebc65d3da1a60a65e3328f3ede0ca22472))
+* **scroll:** на занятом телефоне прыжок и клавиатура не сбивают ленту ([7bc788b](https://github.com/epifanovmd/anchor-list/commit/7bc788b7ff67d3680c353ac06f396348281b3d20))
+* **scroll:** прыжок и правки ленты встают точно на Android ([c677b3e](https://github.com/epifanovmd/anchor-list/commit/c677b3e489127520be39b8a23b1c16e2e82d5952))
+
+
+### Features
+
+* **example:** стенд отправки многострочного сообщения ([a487204](https://github.com/epifanovmd/anchor-list/commit/a487204c281445e2a51479df75405153b690fb06))
+* **layout:** соседи плавно раздвигаются под вставку и съезжаются после удаления ([4548457](https://github.com/epifanovmd/anchor-list/commit/45484574554c46a00f634b2c8d1283c2762f131d))
+
 ## [3.4.1](https://github.com/epifanovmd/anchor-list/compare/v3.4.0...v3.4.1) (2026-12-25)
 
 
