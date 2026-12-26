@@ -3516,6 +3516,18 @@ describe("ListRuntime — живые сообщения у конца", () => {
     expect(chat.targets).toEqual([]);
   });
 
+  it("клавиатура, закрывшаяся вместе с отправкой, доезд не отменяет", () => {
+    // Отступ схлопнулся и повёз ленту вниз, пока доезд ждал кадра. Список
+    // принимал это за палец, и новое сообщение оставалось под панелью.
+    const chat = createLiveChat();
+
+    chat.receive();
+    chat.runtime.setScroll((chat.native.offset -= 20));
+    chat.wait(60);
+
+    expect(chat.left()).toBeCloseTo(0);
+  });
+
   it("палец посреди доезда останавливает его насовсем", () => {
     const chat = createLiveChat();
 
