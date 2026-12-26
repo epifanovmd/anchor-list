@@ -56,6 +56,8 @@ export interface IInitialOffsetOptions {
   metrics: ListMetrics;
   getTarget: () => AnchorListResolvedInitialScroll | undefined;
   getScrollLength: () => number;
+  /** Сколько низа вьюпорта занято не списком. */
+  getInsetEnd: () => number;
   /** Полная высота контента, включая шапку, подвал и распорки. */
   getContentSize: () => number;
   /** Смещение начала элементов в координатах контента — высота шапки. */
@@ -171,6 +173,7 @@ export class InitialOffsetResolver {
         position: metrics.getPosition(index),
         size: metrics.getSize(index),
         scrollLength,
+        insetEnd: this.options.getInsetEnd(),
         viewPosition: target.viewPosition,
         viewOffset: target.viewOffset,
         origin: getContentOrigin(),

@@ -32,6 +32,7 @@ const createResolver = (count = 20) => {
     metrics,
     getTarget: () => state.target,
     getScrollLength: () => state.scrollLength,
+    getInsetEnd: () => 0,
     getContentSize: () => metrics.getTotalSize() + state.padding,
     getContentOrigin: () => state.origin,
     isContentMeasured: () => state.contentMeasured,

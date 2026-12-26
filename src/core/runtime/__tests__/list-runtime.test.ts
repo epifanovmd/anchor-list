@@ -1331,6 +1331,75 @@ describe("ListRuntime — кромки и скролл", () => {
     expect(adapter.scrollToOffset).toHaveBeenCalledWith(600, false);
   });
 
+  // Жалоба: при открытой клавиатуре нажатие на ответ уводило сообщение под неё.
+  // Место отсчитывалось от всего вьюпорта, а его низ занят полем ввода.
+  describe("низ вьюпорта занят клавиатурой", () => {
+    const INSET = 300;
+
+    it.each([
+      [
+        "по центру видимой части",
+        0.5,
+        1000 - (SCROLL_LENGTH - INSET - 100) / 2,
+      ],
+      ["к верхней кромке клавиатуры", 1, 1000 + 100 - (SCROLL_LENGTH - INSET)],
+      ["к началу — как и без неё", 0, 1000],
+    ])("ставит сообщение %s", (_, viewPosition, expected) => {
+      const { runtime, adapter } = createRuntime();
+
+      runtime.setAlignReader(() => ({ inset: INSET, motion: 0 }));
+      runtime.scrollToKey({ key: "k10", viewPosition });
+      jest.advanceTimersByTime(16 * 8);
+
+      expect(adapter.scrollToOffset).toHaveBeenLastCalledWith(expected, false);
+    });
+
+    it("анимированный переход встаёт туда же", () => {
+      const { runtime, adapter } = createRuntime();
+
+      runtime.setAlignReader(() => ({ inset: INSET, motion: 0 }));
+      runtime.scrollToKey({ key: "k3", viewPosition: 1, animated: true });
+      jest.advanceTimersByTime(16 * 30);
+
+      expect(adapter.scrollToOffset).toHaveBeenLastCalledWith(200, true);
+    });
+
+    it("отступ читается на момент переезда: клавиатура могла тронуться", () => {
+      const { runtime, adapter } = createRuntime();
+      let inset = INSET;
+
+      runtime.setAlignReader(() => ({ inset, motion: 0 }));
+      runtime.scrollToKey({ key: "k20", viewPosition: 1 });
+      inset = 0;
+      jest.advanceTimersByTime(16 * 8);
+
+      expect(adapter.scrollToOffset).toHaveBeenLastCalledWith(1600, false);
+    });
+
+    it("список открывается на сообщении тоже над полем ввода", () => {
+      const { runtime, adapter } = createRuntime(rows(40), {
+        initialScroll: { type: "key", key: "k10", viewPosition: 1 },
+      });
+
+      runtime.setAlignReader(() => ({ inset: INSET, motion: 0 }));
+      runtime.setContentSize(4000 + INSET);
+      jest.advanceTimersByTime(16 * 8);
+
+      expect(adapter.scrollToOffset).toHaveBeenLastCalledWith(900, false);
+    });
+
+    it("снап притягивает туда же, куда ведёт переход", () => {
+      const { runtime, store } = createRuntime(rows(20), {
+        snap: { to: [10], align: "end", offset: 0 },
+      });
+
+      runtime.setAlignReader(() => ({ inset: INSET, motion: 0 }));
+      runtime.onGestureBegin();
+
+      expect(store.peek("snapOffsets")).toEqual([900]);
+    });
+  });
+
   it("ставит элемент под шапкой, а не под кромкой вьюпорта", () => {
     const { runtime, adapter } = createRuntime();
 

@@ -502,6 +502,7 @@ export class ListRuntime<TItem> {
       metrics: this.metrics,
       getTarget: () => this.props.initialScroll,
       getScrollLength: () => this.scrollLength,
+      getInsetEnd: () => this.readAlign().inset,
       getContentSize: () => this.contentSize.get(),
       getContentOrigin: () => this.getContentOrigin(),
       isContentMeasured: () => this.contentSize.hasMeasured(),
@@ -1535,6 +1536,7 @@ export class ListRuntime<TItem> {
       position: this.metrics.getPosition(index),
       size: this.metrics.getSize(index),
       scrollLength: this.scrollLength,
+      insetEnd: this.readAlign().inset,
       viewPosition,
       viewOffset,
       origin: this.getContentOrigin(),
@@ -2456,9 +2458,11 @@ export class ListRuntime<TItem> {
     }
 
     const maxScroll = this.store.peek("maxScroll") ?? 0;
+    const insetEnd = this.readAlign().inset;
     const inputs = [
       this.layoutRevision,
       this.scrollLength,
+      insetEnd,
       this.getContentOrigin(),
       maxScroll,
       this.props.data,
@@ -2478,6 +2482,7 @@ export class ListRuntime<TItem> {
       indices: this.resolveSnapIndices(snap.to),
       contentOrigin: this.getContentOrigin(),
       scrollLength: this.scrollLength,
+      insetEnd,
       maxScroll,
       align: snap.align,
       offset: snap.offset,

@@ -17,6 +17,8 @@ export interface ISnapOffsetsParams {
   /** Начало элементов в координатах контента — высота шапки. */
   contentOrigin: number;
   scrollLength: number;
+  /** Сколько низа вьюпорта занято не списком. */
+  insetEnd: number;
   /** Предел скролла: точка дальше него недостижима. */
   maxScroll: number;
   align: AnchorListSnapAlign;
@@ -41,6 +43,7 @@ export const computeSnapOffsets = ({
   indices,
   contentOrigin,
   scrollLength,
+  insetEnd,
   maxScroll,
   align,
   offset,
@@ -58,6 +61,7 @@ export const computeSnapOffsets = ({
         position: metrics.getPosition(index),
         size: metrics.getSize(index),
         scrollLength,
+        insetEnd,
         viewPosition,
         viewOffset: offset,
         origin: contentOrigin,

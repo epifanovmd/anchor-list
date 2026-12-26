@@ -5,7 +5,15 @@ export interface IItemOffsetParams {
   size: number;
   /** Размер вьюпорта вдоль оси скролла. */
   scrollLength: number;
-  /** Куда прижать элемент во вьюпорте: 0 к началу, 1 к концу, 0.5 по центру. */
+  /**
+   * Сколько низа вьюпорта занято не списком: поле ввода, клавиатура.
+   *
+   * Место отсчитывается от видимой части. Считай его от всего вьюпорта — и
+   * середина приходится на кромку открытой клавиатуры: переход к сообщению
+   * ставил бы его под неё.
+   */
+  insetEnd?: number;
+  /** Куда прижать элемент в видимой части: 0 к началу, 1 к концу, 0.5 по центру. */
   viewPosition?: number;
   /** Дополнительный сдвиг результата вверх, px. */
   viewOffset?: number;
@@ -33,6 +41,7 @@ export const getItemScrollOffset = ({
   position,
   size,
   scrollLength,
+  insetEnd = 0,
   viewPosition = 0,
   viewOffset = 0,
   origin = 0,
@@ -41,5 +50,8 @@ export const getItemScrollOffset = ({
   // шапка потерялась бы на элементах у самого начала списка.
   Math.max(
     0,
-    origin + position - viewPosition * (scrollLength - size) - viewOffset,
+    origin +
+      position -
+      viewPosition * (scrollLength - insetEnd - size) -
+      viewOffset,
   );

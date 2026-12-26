@@ -22,7 +22,7 @@ type AnchorListInitialScroll =
 | --- | --- |
 | `{ type: "end" }` | Конец контента — вместе с подвалом и распорками, а не последний элемент |
 | `{ type: "offset", offset }` | Прямое смещение в координатах контента |
-| `{ type: "index", index, viewPosition, viewOffset }` | К элементу; `viewPosition` — куда прижать (0 к началу, 1 к концу, 0.5 по центру), `viewOffset` — поправка в px |
+| `{ type: "index", index, viewPosition, viewOffset }` | К элементу; `viewPosition` — куда прижать в части, не занятой `insetEnd` (0 к началу, 1 к концу, 0.5 по центру), `viewOffset` — поправка в px |
 | `{ type: "key", key, viewPosition, viewOffset }` | К элементу по ключу — то же, что `index`, но адрес переживает подгрузку и перезагрузку данных |
 | `{ type: "anchor", anchor }` | Снимок [`getScrollAnchor`](imperative-api.md#getscrollanchor) как есть: та же строка тем же куском, снятый у конца — конец |
 
