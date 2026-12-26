@@ -59,8 +59,8 @@ const setup = (
     horizontal?: boolean;
     /** Лента едет к цели или вот-вот поедет. */
     isGliding?: boolean;
-    /** Короткий контент прижат к концу; число — отступ, учтённый раскладкой. */
-    placedInset?: number;
+    /** Короткий контент прижат к концу; число — прижатие, что в раскладке. */
+    alignSize?: number;
     contentHeight?: number;
   } = {},
 ) => {
@@ -75,6 +75,7 @@ const setup = (
   const isGliding = sharedValue(options.isGliding ?? false);
 
   const contentSize = sharedValue(CONTENT);
+  const alignSize = sharedValue(options.alignSize ?? 0);
   const totalSize = sharedValue(options.contentHeight ?? CONTENT);
   let result!: IInsetEnd;
 
@@ -82,11 +83,8 @@ const setup = (
   const Probe = () => {
     result = useInsetEnd({
       insetEnd,
-      alignItemsAtEnd: options.placedInset !== undefined,
-      alignInset:
-        options.placedInset === undefined
-          ? undefined
-          : sharedValue(options.placedInset),
+      alignItemsAtEnd: options.alignSize !== undefined,
+      alignSize,
       totalSize,
       contentOrigin: sharedValue(0),
       footerSize: sharedValue(0),
@@ -133,6 +131,7 @@ const setup = (
     isDragging,
     isGliding,
     contentSize,
+    alignSize,
     totalSize,
     result,
     frame,
@@ -220,41 +219,54 @@ describe("useInsetEnd", () => {
     expect(mockScrollTo).not.toHaveBeenCalled();
   });
 
-  it("короткий чат: трансформу остаётся только ход клавиатуры", () => {
-    // Само прижатие стоит в раскладке. Прибавленное и здесь, оно удвоилось бы.
-    const { insetEnd, result, totalSize, frame } = setup({
+  it("короткий чат: трансформ добирает то, чего нет в раскладке", () => {
+    const { alignSize, insetEnd, result, totalSize, frame } = setup({
+      alignSize: 260,
       contentHeight: 200,
       inset: 40,
-      placedInset: 40,
     });
 
     frame();
-    expect(result.alignMotion.value).toBe(0);
-    expect(result.alignOffset.value).toBe(VIEWPORT - 200 - 40);
+    expect(result.alignOffset.value).toBe(260);
+    expect(result.alignMotion.value.motion).toBe(0);
 
     insetEnd.value = 240;
     frame();
-    expect(result.alignMotion.value).toBe(-200);
+    expect(result.alignMotion.value).toEqual({ inset: 240, motion: -200 });
 
-    // Новое сообщение хода не меняет: иначе на кадр разошлись бы половины.
+    // Пришла раскладка с новой строкой: её половина уже в `alignSize`.
     totalSize.value = 250;
+    alignSize.value = 210;
     frame();
-    expect(result.alignMotion.value).toBe(-200);
+    expect(result.alignMotion.value.motion).toBe(-200);
   });
 
   it("контент перерос вьюпорт с клавиатурой — слой встаёт у начала", () => {
-    const { insetEnd, result, frame } = setup({
+    const { alignSize, insetEnd, result, totalSize, frame } = setup({
+      alignSize: 60,
       contentHeight: 400,
       inset: 40,
-      placedInset: 40,
     });
 
     frame();
     insetEnd.value = 240;
     frame();
-
     expect(result.alignOffset.value).toBe(0);
-    expect(result.alignMotion.value).toBe(-60);
+    expect(result.alignMotion.value.motion).toBe(-60);
+
+    // Вставка при открытой клавиатуре: раскладка оставила свою половину прежней,
+    // и двигать нечего ни в одном из кадров.
+    totalSize.value = 480;
+    alignSize.value = 60;
+    frame();
+    expect(result.alignMotion.value.motion).toBe(-60);
+  });
+
+  it("начальный отступ известен до первого кадра", () => {
+    expect(setup({ inset: 40 }).result.alignMotion.value).toEqual({
+      inset: 40,
+      motion: 0,
+    });
   });
 
   it("место под распорку появилось — остаток добирается вместе со сдвигом", () => {

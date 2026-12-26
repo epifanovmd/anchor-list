@@ -54,7 +54,7 @@ import {
   isPastCompensationSpeed,
   MaintainVisibleContentPosition,
 } from "../mvcp";
-import type { IScrollAdapter } from "../scroll";
+import type { IAlignMotion, IScrollAdapter } from "../scroll";
 import {
   computeSnapOffsets,
   getItemScrollOffset,
@@ -188,6 +188,10 @@ interface ILanding {
   landed?: number;
 }
 
+/** Меньшая смена прижатия — округление сложения, px. */
+const MIN_ALIGN_CHANGE = 0.01;
+/** Слой там, куда его поставила раскладка. */
+const NO_ALIGN_MOTION: IAlignMotion = { inset: 0, motion: 0 };
 /** Дальше стольких экранов анимированный переход начинается прыжком. */
 const ANIMATED_FAR_SCREENS = 3;
 /** Сколько экранов пути к далёкой цели проходится анимацией. */
@@ -276,6 +280,7 @@ export class ListRuntime<TItem> {
   private readonly highlight: ItemHighlight;
 
   private adapter: IScrollAdapter | undefined;
+  private readAlign: () => IAlignMotion = () => NO_ALIGN_MOTION;
   /** Кромка, разблокированная текущим жестом. */
   private allowedEdge: ListEdge | undefined;
   /** Контейнеры уже прошли первую раскладку — до этого прилипать не к чему. */
@@ -607,6 +612,11 @@ export class ListRuntime<TItem> {
     // подключается ScrollView. Невыполненная тогда команда попыткой не считается
     // и повторяется сразу после появления адаптера.
     if (adapter) this.initialScroll.apply();
+  }
+
+  /** Откуда узнавать, как слой сдвинут прямо сейчас; до первой раскладки. */
+  setAlignReader(read: () => IAlignMotion): void {
+    this.readAlign = read;
   }
 
   /** Текущий диапазон отрисовки и его буферизованные границы. */
@@ -2079,42 +2089,29 @@ export class ListRuntime<TItem> {
    * Одним коммитом с позициями строк: UI-поток узнаёт о новой высоте кадром
    * позже, и низ короткого чата на этот кадр падал бы на высоту вставки.
    *
-   * Отступ снизу здесь тот, что был, пока не изменилось что-то ещё: ход
-   * клавиатуры ведёт UI-поток, и раскладка не должна гнаться за ним.
+   * Сколько слой уже сдвинут UI-потоком — ход клавиатуры, — вычитается, а сам
+   * этот сдвиг не меняется. Поправь раскладка обе половины, они дошли бы до экрана
+   * в разных кадрах, и низ на кадр улетал бы.
    */
   private publishAlign(): void {
     const { store } = this;
 
-    if (!this.props.alignItemsAtEnd) return;
+    if (!this.props.alignItemsAtEnd || this.scrollLength <= 0) return;
 
     const height =
       this.getLayerSize() +
       this.getHeaderEnd() +
       (store.peek("footerSize") ?? 0) +
       (store.peek("anchoredEndSpaceSize") ?? 0);
-    const resolve = (inset: number) =>
-      this.scrollLength > 0
-        ? Math.max(0, this.scrollLength - height - inset)
-        : 0;
+    const { inset, motion } = this.readAlign();
+    const size = Math.max(0, this.scrollLength - height - inset) - motion;
 
-    if (resolve(store.peek("alignInset") ?? 0) === store.peek("alignSize")) {
+    // Высота прежняя — и половина та же, с точностью до сложения дробных.
+    if (Math.abs(size - (store.peek("alignSize") ?? 0)) < MIN_ALIGN_CHANGE) {
       return;
     }
 
-    const placed = store.peek("alignInset") ?? 0;
-    const current = this.adapter?.getInsetEnd?.() ?? placed;
-    // Раскладка и UI-поток узнают о новой точке отсчёта в разных кадрах, и
-    // посреди хода клавиатуры низ на кадр улетал бы на весь её путь. Пока чат
-    // помещается над обоими отступами, менять её незачем: ход клавиатуры — их
-    // разница, и от высоты контента она не зависит.
-    const isKept =
-      !!store.peek("alignSize") && resolve(placed) > 0 && resolve(current) > 0;
-    const inset = isKept ? placed : current;
-
-    store.batch(() => {
-      store.set("alignInset", inset);
-      store.set("alignSize", resolve(inset));
-    });
+    store.set("alignSize", size);
   }
 
   /**

@@ -173,7 +173,7 @@ const AnchorListInner = <TItem,>(
   const edgeTotalSize = useSharedValue(0);
   const edgeContentOrigin = useSharedValue(0);
   const edgeFooterSize = useSharedValue(0);
-  const edgeAlignInset = useSharedValue(0);
+  const edgeAlignSize = useSharedValue(0);
   const edgeScrollAdjust = useSharedValue(0);
   // Фаза жеста. Своя, а не та, что просят наружу: раскладка нижнего отступа
   // обязана уступать жесту и без чужой подписки.
@@ -236,7 +236,7 @@ const AnchorListInner = <TItem,>(
   const insetEndLayout = useInsetEnd({
     insetEnd,
     alignItemsAtEnd: props.alignItemsAtEnd ?? false,
-    alignInset: edgeAlignInset,
+    alignSize: edgeAlignSize,
     totalSize: edgeTotalSize,
     contentOrigin: edgeContentOrigin,
     footerSize: edgeFooterSize,
@@ -257,7 +257,7 @@ const AnchorListInner = <TItem,>(
     getExpectedScroll(
       scrollOffset.value,
       expectedShift.value,
-      alignMotion.value,
+      alignMotion.value.motion,
     ),
   );
 
@@ -288,15 +288,10 @@ const AnchorListInner = <TItem,>(
   );
 
   // До первой раскладки: она приходит раньше адаптера, и без отступа короткий
-  // чат открывался бы ниже своего места, а потом поднимался. Дальше точку
-  // отсчёта ведёт ядро.
+  // чат открывался бы ниже своего места, а потом поднимался.
   useLayoutEffect(() => {
-    const inset = insetEnd?.value ?? 0;
-
-    store.set("alignInset", inset);
-    edgeAlignInset.value = inset;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [store]);
+    runtime.setAlignReader(() => alignMotion.value);
+  }, [runtime, alignMotion]);
 
   // Пропы применяются после коммита, а не в теле рендера: пересчёт пишет
   // сигналы, а те обновляют состояние контейнеров — во время рендера React
@@ -338,14 +333,13 @@ const AnchorListInner = <TItem,>(
       },
       // Резинка у начала — не позиция: расчёт видит кромку, а не перелёт.
       getOffset: () => Math.max(0, scrollOffset.value),
-      getInsetEnd: () => insetEnd?.value ?? 0,
     });
 
     return () => {
       runtime.setAdapter(undefined);
       runtime.dispose();
     };
-  }, [runtime, scrollRef, scrollOffset, insetEnd, glide, horizontal]);
+  }, [runtime, scrollRef, scrollOffset, glide, horizontal]);
 
   useImperativeHandle(
     ref,
@@ -463,12 +457,12 @@ const AnchorListInner = <TItem,>(
 
   // Внутренние величины: наружу они не отдаются, и общего зеркала у них нет.
   useEffect(() => {
-    edgeAlignInset.value = store.peek("alignInset") ?? 0;
+    edgeAlignSize.value = store.peek("alignSize") ?? 0;
     edgeScrollAdjust.value = store.peek("scrollAdjust") ?? 0;
 
     const unsubscribes = [
-      store.listen("alignInset", value => {
-        edgeAlignInset.value = value;
+      store.listen("alignSize", value => {
+        edgeAlignSize.value = value;
       }),
       store.listen("scrollAdjust", value => {
         edgeScrollAdjust.value = value;
@@ -476,7 +470,7 @@ const AnchorListInner = <TItem,>(
     ];
 
     return () => unsubscribes.forEach(unsubscribe => unsubscribe());
-  }, [store, edgeAlignInset, edgeScrollAdjust]);
+  }, [store, edgeAlignSize, edgeScrollAdjust]);
   useEdgeSharedValues(scrollOffset, sharedValues, edgeGeometry, {
     startThreshold: runtimeProps.startReachedThreshold,
     endThreshold: runtimeProps.endReachedThreshold,

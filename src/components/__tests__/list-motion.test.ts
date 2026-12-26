@@ -259,7 +259,7 @@ describe("ListContainers — чужие строки не показываютс
 
     return render(
       createElement(ListContainers, {
-        alignMotion: shared(0),
+        alignMotion: shared({ inset: 0, motion: 0 }),
         extraData: undefined,
         renderItem: () => null,
         resizeDuration: 0,
@@ -271,6 +271,23 @@ describe("ListContainers — чужие строки не показываютс
     expect(opacityOf(true, false)).toBe(1);
     expect(opacityOf(false, false)).toBe(0);
     expect(opacityOf(true, true)).toBe(0);
+  });
+
+  it("место слоя — прижатие из раскладки и ход клавиатуры вместе", () => {
+    const { render, store } = setup();
+
+    store.set("alignSize", 260);
+
+    const { styles } = render(
+      createElement(ListContainers, {
+        alignMotion: shared({ inset: 240, motion: -200 }),
+        extraData: undefined,
+        renderItem: () => null,
+        resizeDuration: 0,
+      }),
+    );
+
+    expect(topOf(styles()[0]!)).toBe(60);
   });
 
   it("прилипшая дата исчезает вместе со строками", () => {

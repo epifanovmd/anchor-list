@@ -2,6 +2,7 @@ import React, { ComponentType, memo, useMemo } from "react";
 import type { SharedValue } from "react-native-reanimated";
 import Animated, { useAnimatedStyle } from "react-native-reanimated";
 
+import type { IAlignMotion } from "../core";
 import { useListSignals } from "../hooks";
 import { useListHorizontal } from "../model";
 import type { IAnchorListRenderItemProps } from "../types";
@@ -25,7 +26,7 @@ interface IAnchorListContainersProps {
    * Целиком на UI-потоке он отставал бы от раскладки на кадр, и низ короткого
    * чата подпрыгивал бы на каждой вставке и порции растущего сообщения.
    */
-  alignMotion: SharedValue<number>;
+  alignMotion: SharedValue<IAlignMotion>;
 }
 
 const SIGNALS = [
@@ -84,7 +85,7 @@ export const ListContainers = memo<IAnchorListContainersProps>(
     );
 
     const alignStyle = useAnimatedStyle(() => ({
-      transform: getAxisTranslate(alignMotion.value, horizontal),
+      transform: getAxisTranslate(alignMotion.value.motion, horizontal),
     }));
 
     return (

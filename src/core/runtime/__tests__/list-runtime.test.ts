@@ -5206,15 +5206,25 @@ describe("ListRuntime — плавное изменение размера", () 
         { alignItemsAtEnd: true, resizeDuration: 0 },
         { count },
       );
-      let inset = 0;
+      let align = { inset: 0, motion: 0 };
+      const total = () => stand.store.peek("totalSize")!;
+      const place = (inset: number) =>
+        Math.max(0, SCROLL_LENGTH - total() - inset);
 
-      stand.adapter.getInsetEnd = () => inset;
+      stand.runtime.setAlignReader(() => align);
 
       return {
         ...stand,
-        setInset: (value: number) => {
-          inset = value;
+        /** Клавиатура встала: UI-поток довёл слой до места трансформом. */
+        setInset: (inset: number) => {
+          align = {
+            inset,
+            motion: place(inset) - stand.store.peek("alignSize")!,
+          };
         },
+        /** Где слой нарисован, пока UI-поток о новой раскладке не знает. */
+        drawnAt: () => stand.store.peek("alignSize")! + align.motion,
+        place,
         insert: () =>
           stand.change(
             ([first, ...others]) => [
@@ -5224,23 +5234,47 @@ describe("ListRuntime — плавное изменение размера", () 
             ],
             { m1300: ROW },
           ),
-        placed: () => [
-          stand.store.peek("alignInset"),
-          stand.store.peek("alignSize"),
-        ],
       };
     };
 
-    it("точка отсчёта отступа прежняя", async () => {
-      // Новая доходила до UI-потока и до раскладки в разных кадрах, и низ на
-      // кадр улетал на весь пройденный клавиатурой путь.
-      const stand = createShort(3);
+    // UI-поток узнаёт о новой раскладке в другом кадре. Меняй она и его часть —
+    // на этот кадр низ улетал бы: на путь клавиатуры или на остаток прижатия.
+    it.each([
+      ["чат помещается над ней", 3, 120],
+      ["перестал помещаться от этой вставки", 3, 240],
+      ["уже не помещался, но без неё помещается", 3, 300],
+      ["не помещается и без неё", 6, 300],
+    ])("%s: слой на месте в том же коммите", async (_, count, inset) => {
+      const stand = createShort(count);
 
-      stand.setInset(120);
+      stand.setInset(inset);
+      expect(stand.drawnAt()).toBeCloseTo(stand.place(inset), 3);
       await stand.insert();
       stand.wait(1);
 
-      expect(stand.placed()).toEqual([0, SCROLL_LENGTH - 4 * ROW]);
+      expect(stand.drawnAt()).toBeCloseTo(stand.place(inset), 3);
+    });
+
+    it("удаление, после которого чат снова помещается", async () => {
+      const stand = createShort(7);
+
+      stand.setInset(60);
+      await stand.change(current => current.slice(0, 3));
+      stand.wait(1);
+
+      expect(stand.place(60)).toBeGreaterThan(0);
+      expect(stand.drawnAt()).toBeCloseTo(stand.place(60), 3);
+    });
+
+    it("клавиатура закрылась — прижатие не накапливает ошибку", async () => {
+      const stand = createShort(3);
+
+      for (const inset of [300, 0, 180, 420, 0]) {
+        stand.setInset(inset);
+        await stand.insert();
+        stand.wait(1);
+        expect(stand.drawnAt()).toBeCloseTo(stand.place(inset), 3);
+      }
     });
 
     it("высота контента пришла раньше раскладки — низ ждёт строк", () => {
@@ -5269,7 +5303,7 @@ describe("ListRuntime — плавное изменение размера", () 
       expect(bottom()).toBeCloseTo(SCROLL_LENGTH, 3);
     });
 
-    it("раскладка пришла раньше адаптера — отступ уже учтён", () => {
+    it("отступ учтён с первой раскладки", () => {
       // Иначе короткий чат открывался ниже своего места на весь отступ и
       // поднимался, когда о нём узнавал UI-поток.
       const store = new ListStore();
@@ -5278,31 +5312,10 @@ describe("ListRuntime — плавное изменение размера", () 
         createProps(rows(3), { alignItemsAtEnd: true }),
       );
 
-      store.set("alignInset", 40);
+      runtime.setAlignReader(() => ({ inset: 40, motion: 0 }));
       runtime.setScrollLength(SCROLL_LENGTH);
 
-      expect(store.peek("alignInset")).toBe(40);
       expect(store.peek("alignSize")).toBe(SCROLL_LENGTH - 3 * ITEM_SIZE - 40);
-    });
-
-    it("чат перестал помещаться над клавиатурой — отсчёт от неё", async () => {
-      const stand = createShort(3);
-
-      stand.setInset(300);
-      await stand.insert();
-      stand.wait(1);
-
-      expect(stand.placed()).toEqual([300, 0]);
-    });
-
-    it("прижатия ещё не было — отсчёт от нынешнего отступа", async () => {
-      const stand = createShort(7);
-
-      stand.setInset(60);
-      await stand.change(current => current.slice(0, 3));
-      stand.wait(1);
-
-      expect(stand.placed()).toEqual([60, SCROLL_LENGTH - 3 * ROW - 60]);
     });
   });
 

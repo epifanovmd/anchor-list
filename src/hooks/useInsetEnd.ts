@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo } from "react";
 import type { AnimatedRef, SharedValue } from "react-native-reanimated";
 import Animated, {
   scrollTo,
@@ -6,6 +6,7 @@ import Animated, {
   useSharedValue,
 } from "react-native-reanimated";
 
+import type { IAlignMotion } from "../core";
 import { INSET_END_EPSILON, resolveInsetEnd } from "../core";
 import {
   formatDebugValues,
@@ -21,11 +22,8 @@ export interface IInsetEndOptions {
   insetEnd: SharedValue<number> | undefined;
   /** Короткий контент прижимается к концу. */
   alignItemsAtEnd: boolean;
-  /**
-   * Отступ, под который прижатие уже поставила раскладка; undefined — всё
-   * прижатие остаётся трансформу.
-   */
-  alignInset: SharedValue<number> | undefined;
+  /** Прижатие, которое уже поставила раскладка, — зеркало того же сигнала. */
+  alignSize: SharedValue<number>;
   /**
    * Размеры контента на UI-потоке — зеркала сигналов.
    *
@@ -79,7 +77,7 @@ export interface IInsetEnd {
   /** Сдвиг слоя контейнеров к концу оси: прижимает короткий контент к концу. */
   alignOffset: SharedValue<number>;
   /** Часть этого сдвига, которой нет в раскладке: ход клавиатуры. */
-  alignMotion: SharedValue<number>;
+  alignMotion: SharedValue<IAlignMotion>;
   /** Длина распорки в конце контента: отступ плюс запас на ход раскладки. */
   spacer: SharedValue<number>;
 }
@@ -103,7 +101,7 @@ export interface IInsetEnd {
 export const useInsetEnd = ({
   insetEnd,
   alignItemsAtEnd,
-  alignInset,
+  alignSize,
   totalSize,
   contentOrigin,
   footerSize,
@@ -120,8 +118,14 @@ export const useInsetEnd = ({
   scrollAdjust,
 }: IInsetEndOptions): IInsetEnd => {
   const alignOffset = useSharedValue(0);
-  const alignMotion = useSharedValue(0);
+  const alignMotion = useSharedValue<IAlignMotion>({ inset: 0, motion: 0 });
   const spacer = useSharedValue(0);
+
+  // До первой раскладки: она спросит отступ раньше, чем пройдёт первый кадр.
+  useLayoutEffect(() => {
+    alignMotion.value = { inset: insetEnd?.value ?? 0, motion: 0 };
+  }, [alignMotion, insetEnd]);
+
   /** Отступ, на котором посчитан прошлый кадр, и его тогдашняя дельта. */
   const appliedInset = useSharedValue(0);
   const appliedDelta = useSharedValue(0);
@@ -143,15 +147,16 @@ export const useInsetEnd = ({
         footerSize.value +
         anchoredEndSpaceSize.value,
       length: scrollLength.value,
-      placedInset: alignInset?.value,
+      placed: alignSize.value,
       // Сдвиг надо заметить сразу, пока он ещё в пути.
       adjust: scrollAdjust.value,
     }),
-    ({ inset, base, length, placedInset }) => {
+    ({ inset, base, length, placed }) => {
       // До первой раскладки решать не о чем: вьюпорта ещё нет. Место под
       // отступ при этом отдаётся сразу — на нём стоит стартовая позиция.
       if (length <= 0) {
         spacer.value = inset;
+        alignMotion.value = { inset, motion: 0 };
 
         return;
       }
@@ -192,12 +197,12 @@ export const useInsetEnd = ({
       });
 
       alignOffset.value = layout.alignOffset;
-      // Обе половины — из одних и тех же размеров: о новой высоте контента здесь
-      // узнают позже коммита, и разница не должна этого замечать.
-      alignMotion.value =
-        alignItemsAtEnd && placedInset !== undefined
-          ? layout.alignOffset - Math.max(0, length - base - placedInset)
-          : layout.alignOffset;
+      // Раскладка выбрала свою половину так, что эта от новой высоты контента не
+      // меняется: когда сюда дойдут они обе, разница останется прежней.
+      alignMotion.value = {
+        inset,
+        motion: alignItemsAtEnd ? layout.alignOffset - placed : 0,
+      };
       spacer.value = layout.spacer;
 
       if (debug.value) {

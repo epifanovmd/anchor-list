@@ -27,7 +27,7 @@ const mockGlide = {
   start: jest.fn(),
 };
 const mockInset = {
-  alignMotion: { value: 0 },
+  alignMotion: { value: { inset: 0, motion: 0 } },
   alignOffset: { value: 0 },
   spacer: { value: 0 },
 };
@@ -156,7 +156,7 @@ describe("AnchorList", () => {
     jest.useFakeTimers();
     jest.clearAllMocks();
     mockPlatform.OS = "ios";
-    mockInset.alignMotion.value = 0;
+    mockInset.alignMotion.value = { inset: 0, motion: 0 };
   });
 
   afterEach(() => {
@@ -277,41 +277,38 @@ describe("AnchorList", () => {
     );
   });
 
-  it("новая точка отсчёта прижатия доходит до UI-потока", () => {
+  it("прижатие из раскладки доходит до UI-потока", () => {
     const { internals } = render({ alignItemsAtEnd: true });
-    const { alignInset } = mockUseInsetEnd.mock.calls.at(-1)![0] as {
-      alignInset: SharedValue<number>;
+    const { alignSize } = mockUseInsetEnd.mock.calls.at(-1)![0] as {
+      alignSize: SharedValue<number>;
     };
 
-    act(() => internals.store.set("alignInset", 300));
+    act(() => internals.store.set("alignSize", 300));
 
-    expect(alignInset.value).toBe(300);
+    expect(alignSize.value).toBe(300);
   });
 
   describe("короткий чат у конца", () => {
-    it.each([
-      ["плавно", true],
-      ["без анимации", false],
-    ])("прижатие ставит раскладка, %s", (_, animateItemResize) => {
-      // Без точки отсчёта UI-поток прибавил бы своё прижатие к прижатию
-      // раскладки.
-      render({ alignItemsAtEnd: true, animateItemResize });
-
-      expect(mockUseInsetEnd.mock.calls.at(-1)![0].alignInset).toEqual({
-        value: 0,
-      });
-    });
-
     it("открывается сразу над отступом, а не поднимается к нему", () => {
+      mockInset.alignMotion.value = { inset: 40, motion: 0 };
+
       const { alignOnLayout } = render({
         alignItemsAtEnd: true,
         insetEnd: shared(40),
       });
 
       expect(alignOnLayout).toBe(VIEWPORT - ROWS.length * ROW - 40);
-      expect(mockUseInsetEnd.mock.calls.at(-1)![0].alignInset).toEqual({
-        value: 40,
+    });
+
+    it("раскладка учитывает то, что слой уже сдвинут UI-потоком", () => {
+      mockInset.alignMotion.value = { inset: 40, motion: -100 };
+
+      const { alignOnLayout } = render({
+        alignItemsAtEnd: true,
+        insetEnd: shared(40),
       });
+
+      expect(alignOnLayout).toBe(VIEWPORT - ROWS.length * ROW - 40 + 100);
     });
 
     it("прилипание видит ход слоя за клавиатурой", () => {
@@ -323,7 +320,7 @@ describe("AnchorList", () => {
       };
 
       render({ ListHeaderComponent: createElement(Header) });
-      mockInset.alignMotion.value = -200;
+      mockInset.alignMotion.value = { inset: 200, motion: -200 };
 
       expect(scroll!.value).toBe(200);
     });
