@@ -239,7 +239,10 @@ describe("ListScrollAdjust — сдвиг в пути", () => {
     store.set("contentSize", 40_000_000);
 
     const { styles } = render(createElement(ListScrollAdjust));
-    const far = styles()[0]!.top;
+    const far = styles()[0]!.top!;
+
+    // Дальше любого места, куда можно доскроллить: ближняя опора теряла сдвиг.
+    expect(far).toBeGreaterThan(40_000_000);
 
     act(() => store.set("contentSize", 1000));
 
@@ -534,6 +537,21 @@ describe("аватар у нижней кромки — две копии", () =
     frame();
     expect(stickyPinned.endVisible.value).toBe(true);
     expect(isHidden()).toBe(true);
+  });
+
+  it("чужой аватар копию в слое не прячет и движения ему не навязывает", () => {
+    const { frame, isHidden, stickyPinned, store } = render();
+
+    frame();
+    // У кромки рисуется уже другой ответ.
+    stickyPinned.end.value = 7;
+    act(() => {
+      store.set("containerShift0", -100);
+    });
+    frame();
+
+    expect(isHidden()).toBe(false);
+    expect(stickyPinned.endMotion.value.shift).toBe(0);
   });
 
   it("слой знает, где строка нарисована, пока она едет", () => {

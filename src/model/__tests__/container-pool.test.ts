@@ -235,6 +235,19 @@ describe("ContainerPool — прилипающая строка", () => {
     expect(pool.getContainerByKey("k3")).not.toBe(before);
   });
 
+  it("после сброса прежние строки контейнеров не держат", () => {
+    const pool = new ContainerPool();
+
+    pool.allocate([row(0), row(1)], locate);
+    pool.allocate([row(1)], locate);
+    pool.reset();
+
+    const { retained } = pool.allocate([row(5)], locate);
+
+    expect(retained).toEqual([]);
+    expect(pool.getContainerByKey("k0")).toBeUndefined();
+  });
+
   it("далёкая дата диапазона не растягивает: строки рядом с ней отпускаются", () => {
     const pool = new ContainerPool();
     const page = (from: number) =>

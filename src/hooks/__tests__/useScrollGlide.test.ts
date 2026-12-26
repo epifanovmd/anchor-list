@@ -92,7 +92,13 @@ const END = CONTENT - VIEWPORT;
 
 const sharedValue = <T>(value: T) => mockShared(value) as SharedValue<T>;
 
-const setup = ({ offset = 1000, inset = 0, horizontal = false } = {}) => {
+const setup = ({
+  offset = 1000,
+  inset = 0,
+  horizontal = false,
+  /** Нативный слой применяет команду кадром позже — как на устройстве. */
+  isLagging = false,
+} = {}) => {
   mockReactions.length = 0;
   mockScrollTo.mockReset();
 
@@ -102,10 +108,12 @@ const setup = ({ offset = 1000, inset = 0, horizontal = false } = {}) => {
   const isDragging = sharedValue(false);
   const scrollAdjust = sharedValue(0);
   let glide!: IScrollGlide;
+  let asked: number | undefined;
 
   // Нативный слой применяет команду сразу: здесь важны решения, а не задержки.
   mockScrollTo.mockImplementation((_: unknown, x: number, y: number) => {
-    scrollOffset.value = horizontal ? x : y;
+    if (isLagging) asked = y;
+    else scrollOffset.value = horizontal ? x : y;
   });
 
   const Probe = () => {
@@ -141,6 +149,8 @@ const setup = ({ offset = 1000, inset = 0, horizontal = false } = {}) => {
 
     for (let spent = 0; spent < ms; spent += FRAME_MS) {
       jest.advanceTimersByTime(FRAME_MS);
+      if (asked !== undefined) scrollOffset.value = asked;
+      asked = undefined;
       react();
       path.push(scrollOffset.value);
     }
@@ -150,6 +160,12 @@ const setup = ({ offset = 1000, inset = 0, horizontal = false } = {}) => {
 
   return {
     glide,
+    /** Нативный слой применил собственный сдвиг списка. */
+    shift: (delta: number) => {
+      scrollAdjust.value += delta;
+      scrollOffset.value += delta;
+      if (asked !== undefined) asked += delta;
+    },
     insetEnd,
     isDragging,
     react,
@@ -469,6 +485,48 @@ describe("useScrollGlide", () => {
 
     // Первый прыжок отпустил бы ленту через 300 мс после себя.
     expect(glide.isGliding.value).toBe(true);
+  });
+
+  describe("нативный слой отстаёт на кадр", () => {
+    it("новая цель посреди хода не отбрасывает ленту на кадр назад", () => {
+      const { glide, run } = setup({ isLagging: true });
+
+      glide.start();
+      run(160);
+
+      const asked = mockScrollTo.mock.calls.at(-1)![2] as number;
+
+      glide.start();
+      run(FRAME_MS);
+
+      expect(mockScrollTo.mock.calls.at(-1)![2]).toBeGreaterThanOrEqual(asked);
+    });
+
+    it("сдвиги один за другим на ходу учитываются все", () => {
+      const { glide, run, shift, totalSize } = setup({ isLagging: true });
+
+      glide.start(400);
+      for (const delta of [60, 40, -30, 90]) {
+        run(48);
+        totalSize.value += delta;
+        shift(delta);
+      }
+
+      expect(run(400).at(-1)).toBe(560);
+    });
+
+    it("и на ходу к концу: он не начинается заново и доезжает в срок", () => {
+      const { glide, run, shift, totalSize } = setup({ isLagging: true });
+
+      glide.start();
+      for (const delta of [60, 40]) {
+        run(80);
+        totalSize.value += delta;
+        shift(delta);
+      }
+
+      expect(run(200).at(-1)).toBe(END + 100);
+    });
   });
 
   it("в горизонтальном списке едет по X", () => {

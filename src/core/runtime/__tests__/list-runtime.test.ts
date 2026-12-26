@@ -2357,6 +2357,25 @@ describe("ListRuntime — переход без анимации", () => {
     ]);
   });
 
+  it("прыжок к началу догружает историю, не дожидаясь жеста", () => {
+    // Раскладка ждёт на месте раньше события, и оно ничего не двигает — а
+    // подгрузка до него закрыта самим переездом.
+    const onStartReached = jest.fn();
+    const { runtime, adapter } = createRuntime(rows(40), { onStartReached });
+
+    (adapter.getOffset as jest.Mock).mockReturnValue(2000);
+    runtime.setScroll(2000);
+    rest();
+    onStartReached.mockClear();
+    runtime.scrollToIndex({ index: 0 });
+    for (let i = 0; i < 6 && runtime.getScroll() !== 0; i++) nextFrame();
+    expect(onStartReached).not.toHaveBeenCalled();
+    (adapter.getOffset as jest.Mock).mockReturnValue(0);
+    runtime.setScroll(0);
+
+    expect(onStartReached).toHaveBeenCalledTimes(1);
+  });
+
   it("палец сразу после прыжка ведёт ленту и назад, к прежнему месту", () => {
     // События старого места после прыжка отсеиваются — но не движение пальца.
     const { runtime, adapter } = createRuntime(rows(40));
@@ -2398,6 +2417,31 @@ describe("ListRuntime — переход без анимации", () => {
     };
 
     expect(frames(20)).toBe(2);
+  });
+
+  it("прыжок ждёт замеров своих строк — и не дольше шести кадров", () => {
+    // Показанные по оценке, они тут же переложились бы на глазах.
+    const jumpedAt = (measuredAt: number) => {
+      const { runtime, adapter, store } = createRuntime(rows(40), {
+        getFixedItemSize: undefined,
+      });
+
+      runtime.scrollToIndex({ index: 20 });
+      for (let frame = 1; frame <= 10; frame++) {
+        if (frame === measuredAt) {
+          boundKeys(store).forEach(key => runtime.setItemSize(key, ITEM_SIZE));
+        }
+        nextFrame();
+        if ((adapter.scrollToOffset as jest.Mock).mock.calls.length > 0) {
+          return frame;
+        }
+      }
+
+      return Infinity;
+    };
+
+    expect(jumpedAt(4)).toBe(4);
+    expect(jumpedAt(Infinity)).toBe(6);
   });
 
   it("доезд после дальнего прыжка начинается, когда прыжок дошёл до экрана", () => {
@@ -2667,7 +2711,25 @@ describe("ListRuntime — дальний анимированный перехо
 
       run(60);
 
-      return { store, runtime, adapter, run, unmeasured };
+      const insert = (at: number, count: number) => {
+        const data = rows(60);
+
+        runtime.setProps(
+          createProps(
+            [...data.slice(0, at), ...rows(count, "new"), ...data.slice(at)],
+            {
+              getFixedItemSize: undefined,
+              drawDistance: 200,
+              initialScroll: { type: "index", index },
+              maintainVisibleContentPositionData: true,
+              maintainVisibleContentPositionSize: true,
+              ...overrides,
+            },
+          ),
+        );
+      };
+
+      return { store, runtime, adapter, run, unmeasured, insert };
     };
 
     it.each([
@@ -2715,8 +2777,10 @@ describe("ListRuntime — дальний анимированный перехо
 
       const start = list.runtime.getScroll();
 
-      // Лента тронулась: середина пути впереди, далеко за обычным запасом.
+      // Лента тронулась, и тут же пришли сообщения: под них забрали бы
+      // контейнеры самых дальних строк — тех, к которым она едет.
       list.runtime.setScroll(start + 20);
+      list.insert(6, 8);
       expect(boundKeys(list.store)).toEqual(
         expect.arrayContaining(["k10", "k12", "k14"]),
       );
@@ -3344,6 +3408,44 @@ describe("ListRuntime — чат, растущий с двух сторон", ()
     expect(chat.native.adjusted).not.toBe(adjusted);
   });
 
+  it("в покое строки у экрана ждут замера, а не встают по оценке", () => {
+    // Вставшая по оценке сдвигает ленту дважды: на неё и на поправку. В стоящей
+    // ленте это видно дрожанием.
+    const chat = createChat(300);
+    const before = chat.store.peek("totalSize")!;
+
+    chat.grow(3, 0);
+    expect(chat.store.peek("totalSize")).toBe(before);
+    chat.settle();
+    expect(chat.store.peek("totalSize")).toBeGreaterThan(before + 180);
+  });
+
+  it("прилипшая дата под пальцем знает о сдвиге, принятом раскладкой", () => {
+    // Её место и предел — в координатах слоя, а он отстаёт от ядра на
+    // накопленное: без поправки дату выталкивало раньше следующей.
+    const chat = createChat(20000, 250, {
+      sticky: [
+        {
+          edge: "start",
+          indices: Array.from({ length: 40 }, (_, i) => i * 10),
+        },
+      ],
+    });
+    const index = Math.ceil((chat.runtime.getRange().start + 1) / 10) * 10 + 10;
+
+    chat.runtime.onGestureBegin();
+    chat.scrollTo(chat.native.offset + 40);
+
+    const before = chat.runtime.getStickyGeometry(index)!;
+    const above = chat.runtime.getItemKeyAt(chat.runtime.getRange().start - 1)!;
+
+    chat.runtime.setItemSize(above, 333);
+    nextFrame();
+
+    expect(chat.runtime.getStickyGeometry(index)).toEqual(before);
+    expect(before.limit).toBeGreaterThan(before.position);
+  });
+
   it("пустоты замеряются по тому, что нарисовано", () => {
     const chat = createChat(20000);
     const seen: IListCoverage[] = [];
@@ -3855,6 +3957,37 @@ describe("ListRuntime — живые сообщения у конца", () => {
     expect(Math.abs(chat.topOf("m5"))).toBeLessThanOrEqual(1);
   });
 
+  it("команда ушла, лента ещё не тронулась: замер её не перебивает", () => {
+    const { adapter, runtime, store } = createRuntime(rows(60), {
+      drawDistance: 2000,
+      getFixedItemSize: undefined,
+      maintainScrollAtEnd: true,
+    });
+    const measure = () =>
+      boundKeys(store).forEach(key => runtime.setItemSize(key, ITEM_SIZE));
+
+    (adapter.getOffset as jest.Mock).mockReturnValue(5500);
+    runtime.setScroll(5500);
+    for (let i = 0; i < 20; i++) {
+      measure();
+      nextFrame();
+    }
+    rest();
+    (adapter.scrollToEnd as jest.Mock).mockClear();
+
+    runtime.scrollToKey({ key: "k50", animated: true });
+    for (let i = 0; i < 10; i++) {
+      if ((adapter.scrollToOffset as jest.Mock).mock.calls.length > 0) break;
+      measure();
+      nextFrame();
+    }
+    expect(adapter.scrollToOffset).toHaveBeenCalledWith(5000, true);
+    runtime.setItemSize("k59", 160);
+    for (let i = 0; i < 4; i++) nextFrame();
+
+    expect(adapter.scrollToEnd).not.toHaveBeenCalled();
+  });
+
   it("анимированный переход из конца прилипанием не отменяется", () => {
     const chat = createLiveChat();
 
@@ -3926,11 +4059,12 @@ describe("ListRuntime — живые сообщения у конца", () => {
     // Лента не доезжала до конца ровно на высоту последнего сообщения.
     const { runtime } = createRuntime(rows(40));
 
-    runtime.setContentSize(4060);
+    // Подвал выше сообщения: прежний замер ещё похож на верный.
+    runtime.setContentSize(4160);
     runtime.setProps(createProps(rows(41)));
-    runtime.setContentSize(4060);
+    runtime.setContentSize(4160);
 
-    expect(runtime.getContentSize()).toBe(4160);
+    expect(runtime.getContentSize()).toBe(4260);
   });
 
   it("размонтированный список ничего не доделывает", () => {
