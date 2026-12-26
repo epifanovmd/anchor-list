@@ -1,5 +1,8 @@
 import type { View } from "react-native";
 
+/** Какой край строки обязан стоять: верх, а у конца ленты — низ. */
+export type RowEdge = "top" | "bottom";
+
 /**
  * Узлы смонтированных строк по ключу.
  *
@@ -19,12 +22,16 @@ export class RowRegistry {
     };
   }
 
-  /** Верх строки в окне; `undefined` — строка не смонтирована. */
-  measureTop(key: string): Promise<number | undefined> {
+  /** Край строки в окне; `undefined` — строка не смонтирована. */
+  measure(key: string, edge: RowEdge): Promise<number | undefined> {
     const node = this.nodes.get(key);
 
     if (!node) return Promise.resolve(undefined);
 
-    return new Promise(resolve => node.measureInWindow((_x, y) => resolve(y)));
+    return new Promise(resolve =>
+      node.measureInWindow((_x, y, _width, height) =>
+        resolve(edge === "top" ? y : y + height),
+      ),
+    );
   }
 }

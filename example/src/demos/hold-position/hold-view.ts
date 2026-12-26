@@ -1,4 +1,5 @@
 import type { IHoldRow } from "./hold-rows";
+import type { RowEdge } from "./row-registry";
 
 /** Что сейчас на экране; индексы — по данным до изменения. */
 export interface IHoldView {
@@ -8,6 +9,12 @@ export interface IHoldView {
   firstWhole: number;
   last: number;
   total: number;
+}
+
+/** Строка, за которой наблюдают, и её край, который обязан стоять. */
+export interface IWitnessTarget {
+  key: string;
+  edge: RowEdge;
 }
 
 /**
@@ -22,15 +29,20 @@ export const pickWitness = (
   after: readonly IHoldRow[],
   { firstWhole, last }: IHoldView,
   isHeldAtEnd: boolean,
-): string | undefined => {
+): IWitnessTarget | undefined => {
   const survived = new Set(after.map(({ key }) => key));
 
   if (isHeldAtEnd) {
     const key = before[last]?.key;
 
-    return key !== undefined && survived.has(key) ? key : undefined;
+    return key !== undefined && survived.has(key)
+      ? { key, edge: "bottom" }
+      : undefined;
   }
 
-  return before.slice(firstWhole, last + 1).find(({ key }) => survived.has(key))
-    ?.key;
+  const row = before
+    .slice(firstWhole, last + 1)
+    .find(({ key }) => survived.has(key));
+
+  return row && { key: row.key, edge: "top" };
 };

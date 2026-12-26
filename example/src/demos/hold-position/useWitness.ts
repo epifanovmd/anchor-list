@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import type { IWitnessTarget } from "./hold-view";
 import type { RowRegistry } from "./row-registry";
 
 /** Чаще не нужно: рывок в один кадр виден записью экрана, а не замером. */
@@ -21,7 +22,10 @@ export interface IWitness {
   key: string | undefined;
   report: IWitnessReport | undefined;
   /** Запомнить место строки, внести изменение и следить за ней. */
-  watch: (key: string | undefined, change: () => void) => Promise<void>;
+  watch: (
+    target: IWitnessTarget | undefined,
+    change: () => void,
+  ) => Promise<void>;
   /** Ленту взяли в руки: движение строки больше ни о чём не говорит. */
   cancel: () => void;
 }
@@ -43,18 +47,19 @@ export const useWitness = (registry: RowRegistry): IWitness => {
   useEffect(() => cancel, [cancel]);
 
   const watch = useCallback<IWitness["watch"]>(
-    async (next, change) => {
+    async (target, change) => {
       const current = ++session.current;
       const isActual = () => session.current === current;
 
-      setKey(next);
+      setKey(target?.key);
       setReport(undefined);
 
-      const before =
-        next === undefined ? undefined : await registry.measureTop(next);
+      const measure = async () =>
+        target && registry.measure(target.key, target.edge);
+      const before = await measure();
 
       change();
-      if (next === undefined || before === undefined) return;
+      if (target === undefined || before === undefined) return;
 
       let shift = 0;
       let peak = 0;
@@ -63,14 +68,20 @@ export const useWitness = (registry: RowRegistry): IWitness => {
         await wait(SAMPLE_MS);
         if (!isActual()) return;
 
-        const top = await registry.measureTop(next);
+        const place = await measure();
 
-        if (top === undefined) return;
-        shift = top - before;
-        peak = Math.max(peak, Math.abs(shift));
+        if (place === undefined) return;
+
+        const previous = shift;
+
+        shift = place - before;
+        // Android обновляет место строки и смещение ленты в разных кадрах, и
+        // вопрос, попавший между ними, отвечает невпопад. Настоящее отклонение
+        // видно и в следующем замере.
+        peak = Math.max(peak, Math.min(Math.abs(previous), Math.abs(shift)));
       }
 
-      if (isActual()) setReport({ key: next, shift, peak });
+      if (isActual()) setReport({ key: target.key, shift, peak });
     },
     [registry],
   );
