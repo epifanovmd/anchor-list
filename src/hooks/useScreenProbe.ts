@@ -44,6 +44,7 @@ export const useScreenProbe = ({
   source: { perf, screen },
   scrollRef,
   contentRef,
+  expectedShift,
   scrollOffset,
   scrollLength,
   isDragging,
@@ -62,12 +63,13 @@ export const useScreenProbe = ({
     isMomentum,
     perf,
     contentRef,
+    expectedShift,
     scrollLength,
     scrollOffset,
   });
   const { check: checkPaint, mark } = paint;
   const { check: checkBlank, setCoverage } = blank;
-  const { check: checkRow, track } = row;
+  const { check: checkRow, onCommit, track } = row;
 
   const frames = useFrameCallback(
     useCallback(() => {
@@ -101,7 +103,10 @@ export const useScreenProbe = ({
     const start = () => {
       frames.setActive(true);
       screen.setListener({
-        onCoverage: setCoverage,
+        onCoverage: coverage => {
+          setCoverage(coverage);
+          onCommit();
+        },
         onJump: jump => jumps.watch(jump),
         onPaint: mark,
         onTrack: track,
@@ -122,6 +127,7 @@ export const useScreenProbe = ({
     frames,
     mark,
     setCoverage,
+    onCommit,
     track,
     scrollRef,
     scrollOffset,

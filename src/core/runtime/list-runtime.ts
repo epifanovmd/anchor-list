@@ -373,6 +373,8 @@ export class ListRuntime<TItem> {
   private atEndBeforeMeasure: boolean | undefined;
   /** Сдвиг, принятый раскладкой вместо скролла; см. {@link absorbShift}. */
   private heldShift = 0;
+  /** Нативный слой смонтировал узел компенсации и увидит его сдвиг. */
+  private isAnchorMounted = true;
   /** Палец на экране или ещё не кончилась инерция после него. */
   private touching = false;
   /** Нативное смещение из последнего события — у начала сдвиг не держится. */
@@ -2304,6 +2306,25 @@ export class ListRuntime<TItem> {
     return this.store.peek("contentOrigin") ?? 0;
   }
 
+  /**
+   * Узел компенсации отрисован React, но до нативного слоя ещё не дошёл.
+   *
+   * Сдвиг, запрошенный сейчас, попал бы в ту же нативную транзакцию: узел сразу
+   * встал бы на сдвинутое место, и сдвига никто бы не заметил. Список, которому
+   * историю подгружают с самого открытия, показывал бы вставленное сверху, а
+   * увиденное уезжало бы со следующей вставкой. До {@link onAnchorMounted} сдвиг
+   * держит раскладка.
+   */
+  onAnchorCommitted = (): void => {
+    this.isAnchorMounted = false;
+  };
+
+  /** Узел смонтирован: дальше сдвиги видит нативный слой. */
+  onAnchorMounted = (): void => {
+    this.isAnchorMounted = true;
+    if (!this.isMoving()) this.releaseHeldShift();
+  };
+
   /** Лента едет: под пальцем, по инерции или только что ехала. */
   private isMoving(): boolean {
     return this.touching || !this.atRest;
@@ -2344,15 +2365,14 @@ export class ListRuntime<TItem> {
   private canHoldShift(shift: number): boolean {
     const { props } = this;
 
-    if (
-      !(this.isMoving() || this.adapter?.isGliding?.()) ||
-      !(
-        props.maintainVisibleContentPositionData ||
-        props.maintainVisibleContentPositionSize
-      )
-    ) {
+    if (!(
+      props.maintainVisibleContentPositionData ||
+      props.maintainVisibleContentPositionSize
+    )) {
       return false;
     }
+    if (!this.isAnchorMounted) return true;
+    if (!(this.isMoving() || this.adapter?.isGliding?.())) return false;
 
     const approach = Math.max(0, -this.velocity.get()) * HELD_HEADROOM_MS;
 
@@ -2402,7 +2422,7 @@ export class ListRuntime<TItem> {
     if (this.settleTimer !== undefined) clearTimeout(this.settleTimer);
     this.settleTimer = undefined;
 
-    if (this.heldShift === 0 || this.touching) return;
+    if (this.heldShift === 0 || this.touching || !this.isAnchorMounted) return;
 
     const live = this.adapter?.getOffset?.();
 

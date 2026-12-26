@@ -92,6 +92,7 @@ const setup = ({ horizontal = false } = {}) => {
     isDragging: shared(false),
     isGliding: shared(false),
     isMomentum: shared(false),
+    expectedShift: shared({ delta: 0, from: -1 }),
     scrollLength: shared(500),
     scrollOffset: shared(0),
   };
@@ -129,6 +130,9 @@ const setup = ({ horizontal = false } = {}) => {
     renderer = TestRenderer.create(createElement(Probe));
   });
 
+  /** Раскладка дошла до экрана. */
+  const commit = () =>
+    listener!.onCoverage({ end: 5000, segments: [0, 5000], start: 0 });
   const frame = () => {
     jest.advanceTimersByTime(FRAME);
     if (mockFrame.isActive) mockFrame.check?.();
@@ -137,6 +141,7 @@ const setup = ({ horizontal = false } = {}) => {
   return {
     ...values,
     box,
+    commit,
     frame,
     listener: () => listener!,
     node,
@@ -147,6 +152,7 @@ const setup = ({ horizontal = false } = {}) => {
     move: (places: number[]) => {
       for (const next of places) {
         box.place = next;
+        commit();
         frame();
       }
       for (let i = 0; i < 12; i++) frame();
@@ -259,6 +265,62 @@ describe("useScreenProbe", () => {
 
       expect(list.samples()).toEqual([["rowJerkPx", 28]]);
       expect(list.perf.count).toHaveBeenCalledWith("rowJerk");
+      list.unmount();
+    });
+
+    it("сдвиг в пути: раскладка уже новая, а смещение нативный слой ещё не тронул", () => {
+      // Кадр попадает между коммитом и его монтированием. На экране в это время
+      // ещё прежнее, и на записи строка стоит.
+      const list = start();
+      const { scrollOffset } = list;
+
+      scrollOffset.value = 128;
+      list.listener().onTrack(ROW, list.node);
+      list.frame();
+
+      list.expectedShift.value = { delta: -128, from: 128 };
+      // Место строки в контенте уже на 128 точек ближе к началу.
+      list.box.place = 200 - 128;
+      list.commit();
+      list.frame();
+      scrollOffset.value = 0;
+      list.box.place = 200;
+      list.move([200]);
+
+      expect(list.samples()).toEqual([]);
+      list.unmount();
+    });
+
+    it("раскладка посреди долгой задачи: до её конца на экране прежнее", () => {
+      // Страница вставляется дольше кадра. Строка по раскладке уже уехала, а
+      // ядро о коммите ещё не сказало.
+      const list = start();
+
+      list.listener().onTrack(ROW, list.node);
+      list.move([200]);
+      list.box.place = 72;
+      list.frame();
+      list.frame();
+      list.move([200]);
+
+      expect(list.samples()).toEqual([]);
+      list.unmount();
+    });
+
+    it("сдвиг, который нативный слой потерял, на экране остаётся сдвигом", () => {
+      const list = start();
+
+      list.listener().onTrack(ROW, list.node);
+      list.frame();
+      list.expectedShift.value = { delta: 128, from: 0 };
+      list.box.place = 200 + 128;
+      list.commit();
+      list.frame();
+      // Ждать перестали: смещение так и не сменилось.
+      list.expectedShift.value = { delta: 0, from: -1 };
+      list.move([328]);
+
+      expect(list.samples()).toEqual([["rowDriftPx", 128]]);
       list.unmount();
     });
 

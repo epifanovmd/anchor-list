@@ -8,11 +8,12 @@ import React, {
 } from "react";
 import { StyleSheet, View } from "react-native";
 
-import { NO_EXPECTED_SHIFT } from "../core";
-import { useListSignal } from "../hooks";
+import { getExpectedScroll, NO_EXPECTED_SHIFT } from "../core";
+import { useListSignal, useNativeMount } from "../hooks";
 import {
   useListExpectedShift,
   useListHorizontal,
+  useListRuntime,
   useListScrollOffset,
   useListStore,
 } from "../model";
@@ -58,9 +59,15 @@ export const ListScrollAdjust = memo(() => {
     [adjust, bias, horizontal],
   );
 
+  const runtime = useListRuntime();
+
+  useNativeMount(bias, runtime.onAnchorCommitted, runtime.onAnchorMounted);
+
   const expectedShift = useListExpectedShift();
   const scrollOffset = useListScrollOffset();
   const requested = useRef(adjust);
+  /** Сдвиг, которого ещё ждём. Свой: ответ UI-потока о записанном запаздывает. */
+  const awaited = useRef(NO_EXPECTED_SHIFT);
 
   // Вместе с местами строк, одним коммитом: по ним прилипание считается сразу, а
   // скролл сдвинется, только когда нативный слой этот коммит применит.
@@ -70,11 +77,21 @@ export const ListScrollAdjust = memo(() => {
     if (delta === 0) return;
 
     requested.current = adjust;
-    expectedShift.value = { from: scrollOffset.value, delta };
+
+    const from = scrollOffset.value;
+
+    // Смещение не двинулось — прошлый сдвиг ещё в пути, и нативный слой применит
+    // оба разом.
+    awaited.current = {
+      from,
+      delta: getExpectedScroll(from, awaited.current) - from + delta,
+    };
+    expectedShift.value = awaited.current;
 
     // Нативный слой мог сдвинуть и меньше — у края контента, — и вечно ждать
     // остатка нельзя.
     const timer = setTimeout(() => {
+      awaited.current = NO_EXPECTED_SHIFT;
       expectedShift.value = NO_EXPECTED_SHIFT;
     }, EXPECTED_SHIFT_MS);
 

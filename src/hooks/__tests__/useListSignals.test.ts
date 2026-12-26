@@ -33,6 +33,8 @@ const createValue = (store: ListStore): IAnchorListContextValue => ({
     shouldRecycleItems: () => false,
     getStickyGeometry: () => undefined,
     addRowNode: () => () => undefined,
+    onAnchorCommitted: () => undefined,
+    onAnchorMounted: () => undefined,
     perf: {
       count: () => undefined,
       enabled: false,

@@ -35,6 +35,10 @@ export interface IAnchorListRuntimeHandle {
   shouldRecycleItems: () => boolean;
   /** Геометрия якоря в координатах элементов; undefined — индекса нет. */
   getStickyGeometry: (index: number) => IAnchorListStickyGeometry | undefined;
+  /** Узел компенсации отрисован; нативный слой его ещё не видел. */
+  onAnchorCommitted: () => void;
+  /** Нативный слой узел смонтировал. */
+  onAnchorMounted: () => void;
   /** Счёт этого списка в замере производительности. */
   perf: IListPerfRecorder;
   /** Узел содержимого контейнера — замеру; возвращает функцию отписки. */

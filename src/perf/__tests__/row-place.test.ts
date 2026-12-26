@@ -1,43 +1,91 @@
-import type { INodeBox } from "../row-place";
-import { getRowPlace } from "../row-place";
+import type { INodeBox, IPlaceGate, IPlaceGateFrame } from "../row-place";
+import { getPlaceInContent, passPlace } from "../row-place";
 
 const VIEWPORT_TOP = 100;
+const FRAME = 16;
 
 /** Узлы контента так, как их видит дерево со своим смещением ленты. */
 const nodeAt = (inContent: number, treeOffset: number): INodeBox => ({
   height: 80,
   pageX: VIEWPORT_TOP + inContent - treeOffset,
-  pageY: VIEWPORT_TOP + inContent - treeOffset,
+  pageY: VIEWPORT_TOP + inContent * 2 - treeOffset,
   width: 60,
   x: inContent,
-  y: inContent,
+  y: inContent * 2,
 });
 
-describe("getRowPlace", () => {
+describe("getPlaceInContent", () => {
   it.each([
-    ["вертикальный", false, 80],
-    ["горизонтальный", true, 60],
-  ])("%s список: место от начала вьюпорта", (_, horizontal, size) => {
-    const place = getRowPlace(nodeAt(1300, 1000), nodeAt(16, 1000), {
-      horizontal,
-      offset: 1000,
-    });
+    ["вертикальный", false, 2600],
+    ["горизонтальный", true, 1300],
+  ])("%s список: место не зависит от смещения в дереве", (_, axis, place) => {
+    // Смещение в нём отстаёт от настоящего на кадр: по месту в окне строка на
+    // каждой вставке сверху улетала бы и возвращалась.
+    expect(getPlaceInContent(nodeAt(1300, 0), nodeAt(16, 0), axis)).toBe(place);
+    expect(getPlaceInContent(nodeAt(1300, 900), nodeAt(16, 900), axis)).toBe(
+      place,
+    );
+  });
+});
 
-    expect(place).toEqual({ end: 300 + size, start: 300 });
+describe("passPlace", () => {
+  const run = (frames: Omit<IPlaceGateFrame, "now">[]) => {
+    let gate: IPlaceGate | undefined;
+
+    return frames.map((frame, index) => {
+      gate = passPlace(gate, { ...frame, now: index * FRAME });
+
+      return gate.shown;
+    });
+  };
+
+  it("раскладка сменилась посреди долгой задачи: на экране ещё прежняя", () => {
+    expect(
+      run([
+        { commit: 1, place: 240 },
+        { commit: 1, place: 112 },
+        { commit: 1, place: 112 },
+        { commit: 2, place: 3064 },
+      ]),
+    ).toEqual([240, 240, 240, 3064]);
   });
 
-  it("вставка сверху: дерево о сдвиге ленты ещё не знает, а строка стоит", () => {
-    // Сверху добавилось 4458 точек, нативный слой сдвинул ленту на столько же.
-    // По месту в окне строка улетела бы на кадр и вернулась.
-    const before = getRowPlace(nodeAt(1300, 1000), nodeAt(0, 1000), {
-      horizontal: false,
-      offset: 1000,
-    });
-    const after = getRowPlace(nodeAt(1300 + 4458, 1000), nodeAt(0, 1000), {
-      horizontal: false,
-      offset: 1000 + 4458,
-    });
+  it("подтверждённый коммит принимается сразу: рывок на кадр не теряется", () => {
+    expect(
+      run([
+        { commit: 1, place: 200 },
+        { commit: 2, place: 228 },
+        { commit: 3, place: 200 },
+      ]),
+    ).toEqual([200, 228, 200]);
+  });
 
-    expect(after).toEqual(before);
+  it("плавный ход строки ведёт UI-поток: отстаёт первый кадр, не больше", () => {
+    expect(
+      run([200, 196, 190, 183, 180].map(place => ({ commit: 1, place }))),
+    ).toEqual([200, 200, 190, 183, 180]);
+  });
+
+  it("раскладку сменил не список — ждать его слова вечно нельзя", () => {
+    const places = run(
+      Array.from({ length: 40 }, (_, frame) => ({
+        commit: 1,
+        place: frame === 0 ? 200 : 260,
+      })),
+    );
+
+    expect(places[20]).toBe(200);
+    expect(places.at(-1)).toBe(260);
+  });
+
+  it("раскладка вернулась, так и не дойдя до экрана", () => {
+    expect(
+      run([
+        { commit: 1, place: 200 },
+        { commit: 1, place: 260 },
+        { commit: 1, place: 200 },
+        { commit: 1, place: 260 },
+      ]),
+    ).toEqual([200, 200, 200, 200]);
   });
 });

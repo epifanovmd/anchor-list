@@ -33,6 +33,7 @@ const mockInset = {
 };
 const mockUseScrollGlide = jest.fn((_: Record<string, unknown>) => mockGlide);
 const mockUseScreenProbe = jest.fn((_: Record<string, unknown>) => ({}));
+const mockUseNativeMount = jest.fn();
 const mockUseInsetEnd = jest.fn((_: Record<string, unknown>) => mockInset);
 
 jest.mock("react-native", () => ({
@@ -75,6 +76,9 @@ jest.mock("../../hooks/useScrollGlide", () => ({
 jest.mock("../../hooks/useScreenProbe", () => ({
   useScreenProbe: (options: Record<string, unknown>) =>
     mockUseScreenProbe(options),
+}));
+jest.mock("../../hooks/useNativeMount", () => ({
+  useNativeMount: (...args: unknown[]) => mockUseNativeMount(...args),
 }));
 jest.mock("../../hooks/useInsetEnd", () => ({
   useInsetEnd: (options: Record<string, unknown>) => mockUseInsetEnd(options),
@@ -303,6 +307,23 @@ describe("AnchorList", () => {
 
     expect(scrollLength.value).toBe(640);
     expect(source).toBe(internals);
+  });
+
+  it("ядро ждёт, пока нативный слой увидит узел компенсации", () => {
+    // Иначе вставка сразу после открытия не удержалась бы: см. onAnchorCommitted.
+    const { internals } = render();
+    const [, onCommit, onMount] = mockUseNativeMount.mock.calls.at(-1)! as [
+      unknown,
+      () => void,
+      () => void,
+    ];
+    const isWaiting = () =>
+      !(internals as unknown as { isAnchorMounted: boolean }).isAnchorMounted;
+
+    onCommit();
+    expect(isWaiting()).toBe(true);
+    onMount();
+    expect(isWaiting()).toBe(false);
   });
 
   describe("короткий чат у конца", () => {

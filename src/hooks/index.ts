@@ -9,6 +9,7 @@ export * from "./useInsetEnd";
 export * from "./useListScrollHandler";
 export * from "./useListSharedValues";
 export * from "./useListSignals";
+export * from "./useNativeMount";
 export * from "./useOwnShift";
 export * from "./useResizeMotion";
 export * from "./useScreenProbe";

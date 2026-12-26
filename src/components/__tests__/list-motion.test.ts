@@ -23,6 +23,11 @@ jest.mock("react-native", () => ({
   StyleSheet: { absoluteFill: {}, create: <T>(styles: T) => styles },
   View: "View",
 }));
+const mockUseNativeMount = jest.fn();
+
+jest.mock("../../hooks/useNativeMount", () => ({
+  useNativeMount: (...args: unknown[]) => mockUseNativeMount(...args),
+}));
 jest.mock("react-native-reanimated", () => {
   const { useState } = jest.requireActual<typeof import("react")>("react");
 
@@ -122,6 +127,8 @@ const setup = ({ horizontal = false, sticky = [] as unknown[] } = {}) => {
       isItemSizeFixed: () => true,
       isItemSizeKnown: () => true,
       addRowNode,
+      onAnchorCommitted: jest.fn(),
+      onAnchorMounted: jest.fn(),
       perf: {
         count: jest.fn(),
         enabled: false,
@@ -215,13 +222,38 @@ describe("ListScrollAdjust — сдвиг в пути", () => {
   it("прилипание узнаёт о сдвиге раньше нативного слоя", () => {
     // Иначе аватар растущего ответа на каждой порции уходил в слой копий и
     // обратно — моргал.
-    const { expectedShift, render, store } = setup();
+    const { expectedShift, render, scrollOffset, store } = setup();
 
     render(createElement(ListScrollAdjust));
     act(() => store.set("scrollAdjust", 20));
     expect(expectedShift.value).toEqual({ from: 1000, delta: 20 });
 
+    // Нативный слой первый сдвиг применил: ждать осталось второго.
+    scrollOffset.value = 1020;
     act(() => store.set("scrollAdjust", 50));
+    expect(expectedShift.value).toEqual({ from: 1020, delta: 30 });
+  });
+
+  it("второй сдвиг, обогнавший первый, складывается с ним", () => {
+    // Спиннер убран и страница вставлена двумя коммитами подряд: нативный слой
+    // применит оба разом. По одному второму прилипание ждало бы не там.
+    const { expectedShift, render, store } = setup();
+
+    render(createElement(ListScrollAdjust));
+    act(() => store.set("scrollAdjust", -128));
+    act(() => store.set("scrollAdjust", 2824));
+
+    expect(expectedShift.value).toEqual({ from: 1000, delta: 2824 });
+  });
+
+  it("не дождавшийся применения сдвиг к следующему не прибавляется", () => {
+    const { expectedShift, render, store } = setup();
+
+    render(createElement(ListScrollAdjust));
+    act(() => store.set("scrollAdjust", 20));
+    jest.advanceTimersByTime(200);
+    act(() => store.set("scrollAdjust", 50));
+
     expect(expectedShift.value).toEqual({ from: 1000, delta: 30 });
   });
 
@@ -242,6 +274,17 @@ describe("ListScrollAdjust — сдвиг в пути", () => {
     render(createElement(ListScrollAdjust));
 
     expect(expectedShift.value).toBe(before);
+  });
+
+  it("новый узел распорки нативный слой должен увидеть заново", () => {
+    const { render, store } = setup();
+
+    render(createElement(ListScrollAdjust));
+
+    const before = mockUseNativeMount.mock.calls.at(-1)![0];
+
+    act(() => store.set("contentSize", 40_000_000));
+    expect(mockUseNativeMount.mock.calls.at(-1)![0]).not.toBe(before);
   });
 
   it("контент стал короче — опора не возвращается ближе", () => {

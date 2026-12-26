@@ -617,6 +617,7 @@ const AnchorListInner = <TItem,>(
     source: runtime,
     scrollRef,
     contentRef: headerRef,
+    expectedShift,
     scrollOffset,
     scrollLength: edgeScrollLength,
     isDragging,

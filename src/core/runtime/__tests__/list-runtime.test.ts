@@ -3894,6 +3894,99 @@ describe("ListRuntime — чат, растущий с двух сторон", ()
   });
 });
 
+describe("ListRuntime — вставка сразу после открытия", () => {
+  /*
+   * Жалоба: лента карточек открылась, слева появился спиннер — и встал на экран,
+   * а когда пришла страница, карточки уехали на его ширину.
+   *
+   * Первая отрисовка и сдвиг ушли в нативный слой одной транзакцией. Узел, по
+   * которому он узнаёт о сдвиге, сразу встал на сдвинутое место, и сдвигаться с
+   * его точки зрения было нечему.
+   */
+  beforeEach(() => {
+    jest.useFakeTimers();
+    globalThis.requestAnimationFrame = (callback: FrameRequestCallback) =>
+      setTimeout(() => callback(0), 16) as unknown as number;
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  const SPINNER: IRow = { id: "spinner", size: 120 };
+
+  const open = () => {
+    const data = rows(40);
+    const overrides = {
+      maintainVisibleContentPositionData: true,
+      maintainVisibleContentPositionSize: true,
+    };
+    const list = createRuntime(data, overrides);
+    const topOf = (key: string) => {
+      const count = list.store.peek("numContainers") ?? 0;
+
+      for (let id = 0; id < count; id++) {
+        if (list.store.peek(`containerItemKey${id}`) === key) {
+          return list.store.peek(`containerPosition${id}`)!;
+        }
+      }
+
+      return undefined;
+    };
+
+    return {
+      ...list,
+      insertSpinner: () =>
+        list.runtime.setProps(createProps([SPINNER, ...data], overrides)),
+      topOf,
+    };
+  };
+
+  it("пока узел не смонтирован, сдвиг держит раскладка, а не скролл", () => {
+    const { insertSpinner, runtime, store, topOf } = open();
+
+    runtime.onAnchorCommitted();
+    insertSpinner();
+    jest.advanceTimersByTime(400);
+
+    expect(store.peek("scrollAdjust") ?? 0).toBe(0);
+    // Смещение прежнее — ноль, и строка стоит, где стояла.
+    expect(topOf("k0")).toBe(0);
+  });
+
+  it("смонтирован — нативный слой получает сдвиг, и строка остаётся на месте", () => {
+    const { insertSpinner, runtime, store, topOf } = open();
+
+    runtime.onAnchorCommitted();
+    insertSpinner();
+    jest.advanceTimersByTime(16);
+    runtime.onAnchorMounted();
+
+    expect(store.peek("scrollAdjust")).toBe(120);
+    expect(topOf("k0")).toBe(120);
+  });
+
+  it("после монтирования сдвиг уходит сразу", () => {
+    const { insertSpinner, runtime, store } = open();
+
+    runtime.onAnchorCommitted();
+    runtime.onAnchorMounted();
+    insertSpinner();
+
+    expect(store.peek("scrollAdjust")).toBe(120);
+  });
+
+  it("без удержания держать нечего", () => {
+    const { runtime, store } = createRuntime(rows(40));
+
+    runtime.onAnchorCommitted();
+    runtime.setProps(createProps([SPINNER, ...rows(40)]));
+    runtime.onAnchorMounted();
+
+    expect(store.peek("scrollAdjust") ?? 0).toBe(0);
+  });
+});
+
 describe("ListRuntime — живые сообщения у конца", () => {
   beforeEach(() => {
     jest.useFakeTimers();
