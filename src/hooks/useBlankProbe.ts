@@ -1,22 +1,28 @@
-import { useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import type { SharedValue } from "react-native-reanimated";
 import { useSharedValue } from "react-native-reanimated";
 
-import type { IBlankFrames, IListCoverage } from "../perf";
-import { createBlankFrames, listPerf } from "../perf";
+import type { IBlankFrames, IListCoverage, IListPerfRecorder } from "../perf";
+import {
+  addBlankFrame,
+  createBlankFrames,
+  getBlankPx,
+  listPerf,
+} from "../perf";
 
-/** Источник нарисованного: сообщает о каждом коммите, пока идёт замер. */
-export interface ICoverageSource {
-  setCoverageListener: (
-    listener: ((coverage: IListCoverage) => void) | undefined,
-  ) => void;
+export interface IBlankProbeOptions {
+  perf: IListPerfRecorder;
+  scrollOffset: SharedValue<number>;
+  /** Размер вьюпорта вдоль оси скролла. */
+  scrollLength: SharedValue<number>;
+  insetEnd: SharedValue<number> | undefined;
 }
 
-/** Проба пустот: чем закрыт контент и что по кадрам насчитано. */
 export interface IBlankProbe {
-  /** `undefined` — замер выключен или коммита ещё не было. */
-  coverage: SharedValue<IListCoverage | undefined>;
-  counted: SharedValue<IBlankFrames>;
+  /** Worklet: сверить кадр с нарисованным. */
+  check: () => void;
+  /** Что закоммичено; `undefined` — замер выключен. */
+  setCoverage: (coverage: IListCoverage | undefined) => void;
 }
 
 /**
@@ -30,34 +36,60 @@ export interface IBlankProbe {
  * «пустоты нет».
  *
  * Как устроена: ядро после каждого коммита отдаёт отрезки закрытых строк, а
- * обработчик скролла на UI-потоке сверяет с ними каждый кадр. Числа копятся там
- * же и забираются раз в окно. Выключенный замер стоит одной проверки на кадр.
+ * обход кадров на UI-потоке сверяет с ними каждый. Числа копятся там же и
+ * забираются раз в окно.
  */
-export const useBlankProbe = (source: ICoverageSource): IBlankProbe => {
+export const useBlankProbe = ({
+  perf,
+  scrollOffset,
+  scrollLength,
+  insetEnd,
+}: IBlankProbeOptions): IBlankProbe => {
   const coverage = useSharedValue<IListCoverage | undefined>(undefined);
   const counted = useSharedValue<IBlankFrames>(createBlankFrames());
+  /** Смещение, при котором кадр сверяли в прошлый раз. */
+  const checkedOffset = useSharedValue(0);
 
-  useEffect(() => {
-    source.setCoverageListener(next => {
+  useEffect(
+    () =>
+      listPerf.addCollector(() => {
+        const { frames, blankFrames, sumPx, maxPx } = counted.value;
+
+        if (frames === 0) return;
+
+        counted.value = createBlankFrames();
+        perf.count("paintFrames", frames);
+        perf.count("paintBlankFrames", blankFrames);
+        perf.merge("paintBlankPx", blankFrames, sumPx, maxPx);
+      }),
+    [perf, counted],
+  );
+
+  const check = useCallback(() => {
+    "worklet";
+
+    if (!coverage.value) return;
+
+    const offset = scrollOffset.value;
+    const px = getBlankPx(
+      coverage.value,
+      offset,
+      scrollLength.value - (insetEnd?.value ?? 0),
+    );
+
+    counted.value = addBlankFrame(counted.value, {
+      isMoving: offset !== checkedOffset.value,
+      px,
+    });
+    checkedOffset.value = offset;
+  }, [coverage, scrollOffset, scrollLength, insetEnd, counted, checkedOffset]);
+
+  const setCoverage = useCallback(
+    (next: IListCoverage | undefined) => {
       coverage.value = next;
-    });
+    },
+    [coverage],
+  );
 
-    const removeCollector = listPerf.addCollector(() => {
-      const { frames, blankFrames, sumPx, maxPx } = counted.value;
-
-      if (frames === 0) return;
-
-      counted.value = createBlankFrames();
-      listPerf.count("paintFrames", frames);
-      listPerf.count("paintBlankFrames", blankFrames);
-      listPerf.merge("paintBlankPx", blankFrames, sumPx, maxPx);
-    });
-
-    return () => {
-      source.setCoverageListener(undefined);
-      removeCollector();
-    };
-  }, [source, coverage, counted]);
-
-  return useMemo(() => ({ coverage, counted }), [coverage, counted]);
+  return useMemo(() => ({ check, setCoverage }), [check, setCoverage]);
 };

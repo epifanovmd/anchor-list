@@ -20,6 +20,7 @@ export const LoadDemo: FC<IDemoScreenProps> = ({ onBack }) => {
   return (
     <Screen
       title={"Нагрузка"}
+      isPerfExpanded
       onBack={onBack}
       settings={
         <>

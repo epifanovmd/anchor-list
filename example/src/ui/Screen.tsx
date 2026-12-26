@@ -3,10 +3,13 @@ import { memo, useCallback, useState } from "react";
 import { Keyboard, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { PerfBar, usePerfSession } from "../perf";
 import { IconButton } from "./IconButton";
+import { Section } from "./Section";
 import { SettingsSheet } from "./SettingsSheet";
 import { SlidersIcon } from "./SlidersIcon";
 import { useTheme } from "./theme";
+import { ToggleRow } from "./ToggleRow";
 import { Txt } from "./Txt";
 
 interface IScreenProps {
@@ -14,6 +17,8 @@ interface IScreenProps {
   onBack: () => void;
   /** Настройки стенда; открываются кнопкой в заголовке. */
   settings?: ReactNode;
+  /** Подробности замера открыты сразу, а не по нажатию. */
+  isPerfExpanded?: boolean;
   children: ReactNode;
 }
 
@@ -27,10 +32,12 @@ interface IScreenProps {
  * отличаются между устройствами, а заголовок обязан оказаться под ними на любом.
  */
 export const Screen: FC<IScreenProps> = memo(
-  ({ title, onBack, settings, children }) => {
+  ({ title, onBack, settings, isPerfExpanded, children }) => {
     const { palette } = useTheme();
     const insets = useSafeAreaInsets();
     const [isOpen, setOpen] = useState(false);
+    const [isMeasuring, setMeasuring] = useState(true);
+    const perf = usePerfSession(title, isMeasuring);
 
     const toggle = useCallback(() => {
       Keyboard.dismiss();
@@ -66,10 +73,20 @@ export const Screen: FC<IScreenProps> = memo(
           )}
         </View>
 
+        {isMeasuring ? <PerfBar {...perf} isExpanded={isPerfExpanded} /> : null}
+
         {children}
 
         {settings === undefined ? null : (
           <SettingsSheet isOpen={isOpen} onClose={close}>
+            <Section title={"Производительность"}>
+              <ToggleRow
+                title={"Замер на экране"}
+                hint={"anchorListPerf: числа за последнюю секунду и за сеанс"}
+                value={isMeasuring}
+                onChange={setMeasuring}
+              />
+            </Section>
             {settings}
           </SettingsSheet>
         )}

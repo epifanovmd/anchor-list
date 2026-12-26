@@ -2,6 +2,7 @@ import type { ReactElement, ReactNode } from "react";
 import { createContext, createElement, useContext, useMemo } from "react";
 import type { SharedValue } from "react-native-reanimated";
 
+import type { IListPerfRecorder, IScreenNode } from "../perf";
 import type { IAnchorListStickyConfig } from "../types";
 import type { ListStore } from "./list-store";
 
@@ -34,6 +35,10 @@ export interface IAnchorListRuntimeHandle {
   shouldRecycleItems: () => boolean;
   /** Геометрия якоря в координатах элементов; undefined — индекса нет. */
   getStickyGeometry: (index: number) => IAnchorListStickyGeometry | undefined;
+  /** Счёт этого списка в замере производительности. */
+  perf: IListPerfRecorder;
+  /** Узел содержимого контейнера — замеру; возвращает функцию отписки. */
+  addRowNode: (id: number, node: IScreenNode) => () => void;
 }
 
 /** Что нужно знать о якоре слою прилипших копий. */

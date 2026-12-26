@@ -11,6 +11,7 @@ import type {
   ListStore,
 } from "../../model";
 import { ContainerPool, POSITION_OUT_OF_VIEW } from "../../model";
+import type { IListPerfRecorder } from "../../perf";
 import { listPerf } from "../../perf";
 import {
   MEASURE_OFFSCREEN,
@@ -19,6 +20,8 @@ import {
 
 /** Зависимости привязки контейнеров. */
 export interface IContainerBinderOptions {
+  /** Куда писать замер; по умолчанию — общий счёт. */
+  perf?: IListPerfRecorder;
   store: ListStore;
   metrics: ListMetrics;
   pool: ContainerPool;
@@ -76,6 +79,7 @@ export interface IBindParams {
  */
 export class ContainerBinder {
   private readonly options: IContainerBinderOptions;
+  private readonly perf: IListPerfRecorder;
   private previousRequests: IContainerRequest[] = [];
   private previousRevision = -1;
   /** Сколько контейнеров было на прошлой напечатанной раздаче — для диагностики. */
@@ -83,6 +87,7 @@ export class ContainerBinder {
 
   constructor(options: IContainerBinderOptions) {
     this.options = options;
+    this.perf = options.perf ?? listPerf;
   }
 
   /**
@@ -103,7 +108,7 @@ export class ContainerBinder {
       revision === this.previousRevision &&
       this.haveSameRequests(requests, this.previousRequests)
     ) {
-      listPerf.count("bindSkipped");
+      this.perf.count("bindSkipped");
       this.updateClipping(requests, clipTop, clipEnd);
 
       const cached = {
@@ -124,10 +129,10 @@ export class ContainerBinder {
     );
     const { released, count } = allocation;
 
-    if (listPerf.enabled) {
-      listPerf.count("rebind", allocation.changed.length);
-      listPerf.count("release", released.length);
-      listPerf.count("containerNew", count - containersBefore);
+    if (this.perf.enabled) {
+      this.perf.count("rebind", allocation.changed.length);
+      this.perf.count("release", released.length);
+      this.perf.count("containerNew", count - containersBefore);
     }
 
     for (const id of released) {

@@ -27,6 +27,7 @@ const OWN_PROPS: Record<keyof IAnchorListOwnProps<unknown>, true> = {
   extraData: true,
   horizontal: true,
   drawDistance: true,
+  perfLabel: true,
   scrollThrottleDistance: true,
   ListHeaderComponent: true,
   ListFooterComponent: true,

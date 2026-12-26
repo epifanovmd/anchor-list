@@ -16,7 +16,6 @@ jest.mock("react-native-reanimated", () => {
   };
 });
 
-import { useBlankProbe } from "../useBlankProbe";
 import { useListSignal, useListSignals } from "../useListSignals";
 import { useStickyOrigin } from "../useStickyOrigin";
 
@@ -33,6 +32,13 @@ const createValue = (store: ListStore): IAnchorListContextValue => ({
     getKnownItemSize: () => undefined,
     shouldRecycleItems: () => false,
     getStickyGeometry: () => undefined,
+    addRowNode: () => () => undefined,
+    perf: {
+      count: () => undefined,
+      enabled: false,
+      merge: () => undefined,
+      sample: () => undefined,
+    },
   },
   scrollOffset: { value: 0 } as SharedValue<number>,
   layout: {
@@ -254,47 +260,5 @@ describe("useStickyOrigin", () => {
     expect(renders.at(-1)).toBe(350);
     expect(isPinned(renders.at(-1)!)).toBe(false);
     expect(isPinned(50)).toBe(true);
-  });
-});
-
-describe("useBlankProbe", () => {
-  it("кадры копятся на UI-потоке, а в отчёт уходят раз в окно", () => {
-    const { listPerf } =
-      jest.requireActual<typeof import("../../perf")>("../../perf");
-    let collect: () => void = () => undefined;
-    const remove = jest.fn();
-    const addCollector = jest
-      .spyOn(listPerf, "addCollector")
-      .mockImplementation(next => {
-        collect = next;
-
-        return remove;
-      });
-    const count = jest.spyOn(listPerf, "count").mockReturnValue();
-    const merge = jest.spyOn(listPerf, "merge").mockReturnValue();
-    const source = { setCoverageListener: jest.fn() };
-    const store = new ListStore();
-    const { renders, renderer } = renderSignals(store, () =>
-      useBlankProbe(source),
-    );
-    const { coverage, counted } = renders[0]!;
-    const painted = { segments: [0, 900], start: 0, end: 900 };
-
-    source.setCoverageListener.mock.calls[0]![0](painted);
-    expect(coverage.value).toBe(painted);
-
-    collect();
-    expect(count).not.toHaveBeenCalled();
-    counted.value = { frames: 9, blankFrames: 2, sumPx: 70, maxPx: 50 };
-    collect();
-    expect(count).toHaveBeenCalledWith("paintFrames", 9);
-    expect(count).toHaveBeenCalledWith("paintBlankFrames", 2);
-    expect(merge).toHaveBeenCalledWith("paintBlankPx", 2, 70, 50);
-    expect(counted.value.frames).toBe(0);
-
-    act(() => renderer.unmount());
-    expect(source.setCoverageListener).toHaveBeenLastCalledWith(undefined);
-    expect(remove).toHaveBeenCalled();
-    [addCollector, count, merge].forEach(spy => spy.mockRestore());
   });
 });

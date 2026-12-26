@@ -32,6 +32,7 @@ const mockInset = {
   spacer: { value: 0 },
 };
 const mockUseScrollGlide = jest.fn((_: Record<string, unknown>) => mockGlide);
+const mockUseScreenProbe = jest.fn((_: Record<string, unknown>) => ({}));
 const mockUseInsetEnd = jest.fn((_: Record<string, unknown>) => mockInset);
 
 jest.mock("react-native", () => ({
@@ -70,6 +71,10 @@ jest.mock("react-native-worklets", () => ({ scheduleOnRN: () => undefined }));
 jest.mock("../../hooks/useScrollGlide", () => ({
   useScrollGlide: (options: Record<string, unknown>) =>
     mockUseScrollGlide(options),
+}));
+jest.mock("../../hooks/useScreenProbe", () => ({
+  useScreenProbe: (options: Record<string, unknown>) =>
+    mockUseScreenProbe(options),
 }));
 jest.mock("../../hooks/useInsetEnd", () => ({
   useInsetEnd: (options: Record<string, unknown>) => mockUseInsetEnd(options),
@@ -286,6 +291,18 @@ describe("AnchorList", () => {
     act(() => internals.store.set("alignSize", 300));
 
     expect(alignSize.value).toBe(300);
+  });
+
+  it("замер видит вьюпорт списка и пишет в его счёт", () => {
+    const { internals } = render();
+    const { scrollLength, source } = mockUseScreenProbe.mock.calls.at(
+      -1,
+    )![0] as { scrollLength: SharedValue<number>; source: unknown };
+
+    act(() => internals.store.set("scrollLength", 640));
+
+    expect(scrollLength.value).toBe(640);
+    expect(source).toBe(internals);
   });
 
   describe("короткий чат у конца", () => {

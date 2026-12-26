@@ -41,6 +41,13 @@ const setup = () => {
       getKnownItemSize: () => 80,
       isItemSizeFixed: () => true,
       isItemSizeKnown: () => true,
+      addRowNode: () => () => undefined,
+      perf: {
+        count: jest.fn(),
+        enabled: false,
+        merge: jest.fn(),
+        sample: jest.fn(),
+      },
       onItemCommitted: () => undefined,
       shouldRecycleItems: () => true,
     },

@@ -1,3 +1,4 @@
+import type { IListPerfRecorder } from "../../perf";
 import { listPerf, perfNow } from "../../perf";
 
 /**
@@ -13,11 +14,13 @@ import { listPerf, perfNow } from "../../perf";
  */
 export class LayoutScheduler {
   private readonly run: () => void;
+  private readonly perf: IListPerfRecorder;
   private pending = false;
   private frame: number | undefined;
 
-  constructor(run: () => void) {
+  constructor(run: () => void, perf: IListPerfRecorder = listPerf) {
     this.run = run;
+    this.perf = perf;
   }
 
   /** Идёт ожидание конца кадра. */
@@ -31,13 +34,13 @@ export class LayoutScheduler {
 
     this.pending = true;
 
-    const scheduledAt = listPerf.enabled ? perfNow() : 0;
+    const scheduledAt = this.perf.enabled ? perfNow() : 0;
 
     this.frame = requestAnimationFrame(() => {
       this.frame = undefined;
       // Задержка до кадра — прямая мера занятости JS-потока: пока он занят,
       // измеренные высоты не применяются, и на экране остаются оценочные.
-      listPerf.sample("flushDelayMs", perfNow() - scheduledAt);
+      this.perf.sample("flushDelayMs", perfNow() - scheduledAt);
       this.pending = false;
       this.run();
     });

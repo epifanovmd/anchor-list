@@ -7,6 +7,7 @@ import {
   signed,
 } from "../../debug";
 import type { ListMetrics, ListStore } from "../../model";
+import type { IListPerfRecorder } from "../../perf";
 import { listPerf } from "../../perf";
 import type { ScrollAdapterRef } from "../scroll";
 import type { IAnchor } from "./anchor-picker";
@@ -18,6 +19,8 @@ import { MIN_SHIFT, solveShift } from "./shift-solver";
 
 /** Зависимости удержания видимой позиции. */
 export interface IMvcpOptions {
+  /** Куда писать замер; по умолчанию — общий счёт. */
+  perf?: IListPerfRecorder;
   store: ListStore;
   metrics: ListMetrics;
   adapter: ScrollAdapterRef;
@@ -68,6 +71,7 @@ const NO_SHIFT = { shift: 0, applied: 0 };
  */
 export class MaintainVisibleContentPosition {
   private readonly options: IMvcpOptions;
+  private readonly perf: IListPerfRecorder;
 
   private readonly adjust: ScrollAdjust;
   private readonly queue = new ShiftQueue();
@@ -85,6 +89,7 @@ export class MaintainVisibleContentPosition {
 
   constructor(options: IMvcpOptions) {
     this.options = options;
+    this.perf = options.perf ?? listPerf;
     this.adjust = new ScrollAdjust(options.store);
   }
 
@@ -136,7 +141,7 @@ export class MaintainVisibleContentPosition {
     this.sizeAtCapture = this.options.metrics.getTotalSize();
     this.heldEnd = toEnd ? this.sizeAtCapture : undefined;
 
-    listPerf.count("mvcpCapture");
+    this.perf.count("mvcpCapture");
     this.armed = true;
     this.anchors = [];
 
@@ -269,10 +274,10 @@ export class MaintainVisibleContentPosition {
     this.anchors = [];
     this.heldEnd = undefined;
 
-    listPerf.count(_reason === "данные" ? "mvcpByData" : "mvcpBySize");
+    this.perf.count(_reason === "данные" ? "mvcpByData" : "mvcpBySize");
 
     if (captured.length === 0 && resolved === undefined) {
-      listPerf.count("mvcpNoAnchor");
+      this.perf.count("mvcpNoAnchor");
       logMvcpNoAnchor({
         reason: _reason,
         cause: "не снят",
@@ -285,7 +290,7 @@ export class MaintainVisibleContentPosition {
     // Ни один из снятых якорей не пережил изменение: восстанавливать не по
     // чему, накопленный остаток сбрасывается.
     if (!resolved) {
-      listPerf.count("mvcpNoAnchor");
+      this.perf.count("mvcpNoAnchor");
       this.residual = 0;
       logMvcpNoAnchor({
         reason: _reason,
@@ -300,7 +305,7 @@ export class MaintainVisibleContentPosition {
 
     // Первая видимая строка не пережила изменение: опорой стала запасная. Так
     // и задумано, но именно здесь компенсация опирается на другую строку.
-    if (candidate > 0) listPerf.count("mvcpFallbackAnchor");
+    if (candidate > 0) this.perf.count("mvcpFallbackAnchor");
 
     return this.applyShift(anchor, position, scroll, _reason, candidate);
   }
@@ -318,10 +323,10 @@ export class MaintainVisibleContentPosition {
 
     this.residual = solution.residual;
 
-    if (listPerf.enabled && solution.lost !== 0) {
+    if (this.perf.enabled && solution.lost !== 0) {
       // Сдвиг обрезан границей контента: на экране это прыжок «не до конца».
-      listPerf.count("mvcpClamped");
-      listPerf.sample("mvcpLostPx", Math.abs(solution.lost));
+      this.perf.count("mvcpClamped");
+      this.perf.sample("mvcpLostPx", Math.abs(solution.lost));
     }
 
     if (this.isNegligible(solution.applied)) {
@@ -390,15 +395,15 @@ export class MaintainVisibleContentPosition {
     scroll: number,
     next: number,
   ): void {
-    if (!listPerf.enabled && !mvcpDebug.enabled) return;
+    if (!this.perf.enabled && !mvcpDebug.enabled) return;
 
     const before = anchor.position - scroll;
     const after = position - next;
     const error = Math.abs(after - before);
 
-    listPerf.sample("mvcpErrorPx", error);
+    this.perf.sample("mvcpErrorPx", error);
 
-    if (error >= 1) listPerf.count("mvcpMissed");
+    if (error >= 1) this.perf.count("mvcpMissed");
 
     // Расстояние опорной строки до верхней кромки до изменения и после. Оно и
     // есть то, что видно глазом: разошлось — строка уехала под пальцем.

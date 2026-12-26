@@ -1,15 +1,28 @@
-import type { IFrameStats } from "./frame-monitor";
+import type { IFrameStats } from "./frame-histogram";
 import type { IListPerfStatValue, IListPerfWindow } from "./list-perf-metrics";
+
+/** Числа одного списка. */
+export interface IListPerfSection {
+  /** Проп `perfLabel`; без него — «список» с номером. */
+  label: string;
+  window: IListPerfWindow;
+}
 
 /** Всё, из чего собирается одна строка лога. */
 export interface IListPerfReport {
-  /** Какой список замеряется: свой или эталонный. */
+  /** Имя сессии. */
   label: string;
   /** Заголовок строки: окно или итог сессии. */
   title: string;
   durationMs: number;
+  /** Кадры JS-потока: в нём считается виртуализация. */
   frames: IFrameStats;
+  /** Кадры UI-потока: прокрутка и анимации. Без Reanimated их взять неоткуда. */
+  uiFrames?: IFrameStats;
+  /** Все списки вместе и то, что посчитало приложение. */
   window: IListPerfWindow;
+  /** Каждый список отдельно. */
+  lists: IListPerfSection[];
 }
 
 const avg = (stat: IListPerfStatValue): number =>
@@ -18,6 +31,30 @@ const avg = (stat: IListPerfStatValue): number =>
 /** Среднее и максимум одной величины — «сред/макс». */
 const pair = (stat: IListPerfStatValue, digits = 1): string =>
   `${avg(stat).toFixed(digits)}/${stat.max.toFixed(digits)}`;
+
+const formatFrames = (
+  title: string,
+  frames: IFrameStats,
+  seconds: number,
+): string =>
+  `  ${title.padEnd(9)} ${(frames.frames / seconds).toFixed(0)}fps из ${(
+    1000 / frames.refreshMs
+  ).toFixed(0)} · медиана ${frames.medianMs.toFixed(
+    0,
+  )}мс · p95 ${frames.p95Ms.toFixed(0)}мс · пропущено ${
+    frames.droppedFrames
+  } · длинных ${frames.longFrames} · худший ${frames.worstMs.toFixed(0)}мс`;
+
+/** Главное про один список — когда их в окне несколько. */
+const formatSection = ({ label, window }: IListPerfSection): string => {
+  const { counters, stats } = window;
+
+  return `  · ${label}: ${stats.scrollPx.sum.toFixed(0)}px · ячеек ${
+    counters.cellRender
+  } · пустых кадров ${counters.paintBlankFrames} из ${
+    counters.paintFrames
+  } · рывков ${counters.rowJerk} · сдвигов ${counters.rowDrift}`;
+};
 
 /**
  * Отчёт одного окна замера — одной строкой на раздел.
@@ -31,7 +68,9 @@ export const formatListPerfReport = ({
   title,
   durationMs,
   frames,
+  uiFrames,
   window,
+  lists,
 }: IListPerfReport): string => {
   const seconds = Math.max(durationMs, 1) / 1000;
   const { counters, stats } = window;
@@ -40,13 +79,42 @@ export const formatListPerfReport = ({
   // Медиана и p95 отвечают на разные вопросы: первая — как список идёт обычно,
   // вторая — где живёт рывок. Одного худшего кадра для этого мало: он бывает и
   // от чужой работы в приложении.
-  lines.push(
-    `  кадры     ${(frames.frames / seconds).toFixed(0)}fps · медиана ${frames.medianMs.toFixed(
-      0,
-    )}мс · p95 ${frames.p95Ms.toFixed(0)}мс · длинных ${
-      frames.longFrames
-    } · худший ${frames.worstMs.toFixed(0)}мс`,
-  );
+  lines.push(formatFrames("кадры JS", frames, seconds));
+  if (uiFrames) lines.push(formatFrames("кадры UI", uiFrames, seconds));
+
+  if (stats.openMs.count > 0) {
+    lines.push(`  показ     ${pair(stats.openMs, 0)}мс от монтирования`);
+  }
+
+  if (counters.dataPaint > 0) {
+    lines.push(
+      `  данные    ${counters.dataPaint} смен · до экрана ${pair(
+        stats.dataPaintMs,
+        0,
+      )}мс`,
+    );
+  }
+
+  if (counters.rowJerk > 0 || counters.rowDrift > 0) {
+    lines.push(
+      `  строка    рывков ${counters.rowJerk} на ${pair(
+        stats.rowJerkPx,
+        1,
+      )}px · сдвигов ${counters.rowDrift} на ${pair(stats.rowDriftPx, 1)}px`,
+    );
+  }
+
+  if (stats.jumpMs.count > 0) {
+    lines.push(
+      `  переходы  ${stats.jumpMs.count} · ${pair(
+        stats.jumpMs,
+        0,
+      )}мс · мимо ${counters.jumpMissed} на ${pair(
+        stats.jumpErrorPx,
+        1,
+      )}px · скрыто ${pair(stats.jumpHiddenPx, 0)}px`,
+    );
+  }
 
   if (counters.scrollEvents > 0) {
     const parts = [
@@ -167,18 +235,20 @@ export const formatListPerfReport = ({
   if (counters.renderItem > 0 || counters.cellRender > 0) {
     const perThousand =
       stats.scrollPx.sum > 0
-        ? (counters.renderItem / stats.scrollPx.sum) * 1000
+        ? (counters.cellRender / stats.scrollPx.sum) * 1000
         : 0;
 
-    const cells =
-      counters.cellRender > 0 ? ` · ячеек ${counters.cellRender}` : "";
+    const own =
+      counters.renderItem > 0 ? ` · своих ${counters.renderItem}` : "";
 
     lines.push(
-      `  рендеры   renderItem ${
-        counters.renderItem
-      }${cells} · на 1000px ${perThousand.toFixed(0)}`,
+      `  рендеры   ячеек ${
+        counters.cellRender
+      } · на 1000px ${perThousand.toFixed(0)}${own}`,
     );
   }
+
+  if (lists.length > 1) lines.push(...lists.map(formatSection));
 
   return lines.join("\n");
 };

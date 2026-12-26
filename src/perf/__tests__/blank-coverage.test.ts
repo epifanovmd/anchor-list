@@ -1,4 +1,9 @@
-import { getBlankPx, mergeSegments } from "../index";
+import {
+  addBlankFrame,
+  createBlankFrames,
+  getBlankPx,
+  mergeSegments,
+} from "../index";
 
 const coverage = (segments: number[]) => ({ segments, start: 100, end: 2000 });
 
@@ -32,5 +37,32 @@ describe("getBlankPx", () => {
   it("шапку и место под последней строкой пустотой не считает", () => {
     expect(getBlankPx(coverage([100, 2000]), 0, 500)).toBe(0);
     expect(getBlankPx(coverage([100, 2000]), 1800, 500)).toBe(0);
+  });
+});
+
+describe("addBlankFrame", () => {
+  const count = (frames: { px: number; isMoving: boolean }[]) =>
+    frames.reduce(addBlankFrame, createBlankFrames());
+
+  it("считает кадры движения и сколько из них были с дырой", () => {
+    expect(
+      count([
+        { isMoving: true, px: 0 },
+        { isMoving: true, px: 100 },
+        // Округление раскладки в три точки — не дыра.
+        { isMoving: true, px: 3 },
+        { isMoving: true, px: 500 },
+      ]),
+    ).toEqual({ blankFrames: 2, frames: 4, maxPx: 500, sumPx: 600 });
+  });
+
+  it("стоящая лента доли не разбавляет, но дыра видна и в покое", () => {
+    expect(
+      count([
+        { isMoving: false, px: 0 },
+        { isMoving: false, px: 200 },
+        { isMoving: false, px: 0 },
+      ]),
+    ).toEqual({ blankFrames: 1, frames: 1, maxPx: 200, sumPx: 200 });
   });
 });

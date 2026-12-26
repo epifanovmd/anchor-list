@@ -22,8 +22,8 @@ import type {
   IListDataChange,
 } from "../../model";
 import { ContainerPool, ListMetrics, ListStore } from "../../model";
-import type { IListCoverage } from "../../perf";
-import { listPerf, mergeSegments, perfNow } from "../../perf";
+import type { IListPerfRecorder, IScreenNode } from "../../perf";
+import { listPerf, perfNow } from "../../perf";
 import type {
   AnchorListHighlight,
   IAnchorListHighlightOptions,
@@ -71,6 +71,7 @@ import {
 import { StickyAnchors, StickyPublisher } from "../sticky";
 import { ViewabilityTracker } from "../viewability";
 import type { IAnchorListRuntimeProps } from "./runtime-props";
+import { ScreenProbe } from "./screen-probe";
 
 /**
  * Ближе к началу контента сдвиг раскладкой не держится: доля экрана и время.
@@ -265,9 +266,10 @@ export class ListRuntime<TItem> {
   private reflowUntil = 0;
   /** Сколько новых строк запаса успевает к кадру; см. {@link BindBudget}. */
   private readonly budget = new BindBudget(perfNow);
-  /** Кому отдавать нарисованное, пока идёт замер; см. {@link reportCoverage}. */
-  private coverageListener: ((coverage: IListCoverage) => void) | undefined;
-  private coverageScheduled = false;
+  /** Счёт этого списка в общем замере. */
+  readonly perf: IListPerfRecorder;
+  /** Что нарисовано — для замера. */
+  readonly screen: ScreenProbe;
   /** Проход, добирающий отложенные строки запаса. */
   private fillPass: number | undefined;
   private readonly scheduler: LayoutScheduler;
@@ -420,11 +422,12 @@ export class ListRuntime<TItem> {
 
     const adapter = () => this.adapter;
 
+    this.perf = listPerf.createRecorder(() => this.props.perfLabel);
     this.items = new ItemSource({
       metrics: this.metrics,
       getAwaitLimit: change => this.getAwaitLimit(change),
     });
-    this.scheduler = new LayoutScheduler(() => this.flushLayout());
+    this.scheduler = new LayoutScheduler(() => this.flushLayout(), this.perf);
     this.contentSize = new ContentSize({
       metrics: { getTotalSize: () => this.getLayerSize() },
       isFlushPending: () => this.scheduler.isPending(),
@@ -440,6 +443,7 @@ export class ListRuntime<TItem> {
     });
 
     this.mvcp = new MaintainVisibleContentPosition({
+      perf: this.perf,
       store,
       metrics: this.metrics,
       adapter,
@@ -464,6 +468,7 @@ export class ListRuntime<TItem> {
     this.viewability.setPairs(props.viewabilityPairs);
 
     this.binder = new ContainerBinder({
+      perf: this.perf,
       store,
       metrics: this.metrics,
       pool: this.pool,
@@ -522,6 +527,7 @@ export class ListRuntime<TItem> {
       describeTarget: () => this.initialOffset.describe(),
       onFinished: () => {
         this.store.set("readyToRender", true);
+        this.screen.onReveal();
         this.props.onLoad?.();
         this.highlightInitialTarget();
         // Пока доводилась позиция, пороги молчали. Без перепроверки короткий
@@ -538,6 +544,24 @@ export class ListRuntime<TItem> {
       getLayoutRevision: () => this.layoutRevision,
       isPending: () => this.initialScroll.isActive(),
       finish: (cause, rounds) => this.initialScroll.finish(cause, rounds),
+    });
+
+    this.screen = new ScreenProbe({
+      metrics: this.metrics,
+      pool: this.pool,
+      getContentOrigin: () => this.getContentOrigin(),
+      getScroll: () => this.scroll,
+      getVisibleLength: () => this.scrollLength - this.readAlign().inset,
+      isLayoutPending: () => this.scheduler.isPending(),
+      isRevealed: () => this.store.peek("readyToRender") === true,
+      isTouching: () => this.touching,
+      isFollowingEnd: () =>
+        this.props.maintainScrollAtEnd &&
+        (this.store.peek("isWithinMaintainScrollAtEndThreshold") ?? false),
+      isSticky: index =>
+        this.props.sticky?.some(({ indices }) => indices.includes(index)) ??
+        false,
+      takeDataMark: () => listPerf.takeDataMark(),
     });
 
     this.items.apply(props.data, props);
@@ -661,6 +685,11 @@ export class ListRuntime<TItem> {
     if (this.pool.getBinding(id)?.key !== key) return;
 
     this.setItemSize(key, size);
+  }
+
+  /** Узел содержимого контейнера: у него замер спрашивает место строки. */
+  addRowNode(id: number, node: IScreenNode): () => void {
+    return this.screen.addNode(id, node);
   }
 
   /** Новая строка закоммичена: по ней считается, во что обходится строка. */
@@ -883,6 +912,8 @@ export class ListRuntime<TItem> {
 
     const isAnimated = dataChanged && this.canAnimateLayout();
 
+    if (dataChanged) this.screen.onDataChange();
+
     if (sourceChanged) {
       const visible = this.getVisibleKeys();
 
@@ -1075,7 +1106,7 @@ export class ListRuntime<TItem> {
       return;
     }
 
-    const startedAt = listPerf.enabled ? perfNow() : 0;
+    const startedAt = this.perf.enabled ? perfNow() : 0;
     const travelled = Math.abs(scroll - this.scroll);
 
     // Направление и скорость считаются по потоку событий, а не по применённому
@@ -1124,7 +1155,7 @@ export class ListRuntime<TItem> {
 
     const overrunning = isOverrunning(this.velocity.get(), this.scrollLength);
 
-    if (overrunning) listPerf.count("passOverrun");
+    if (overrunning) this.perf.count("passOverrun");
 
     // Свой переезд скачет по построению: у него своя доводка, и узкий
     // диапазон ему только помешал бы.
@@ -1132,12 +1163,12 @@ export class ListRuntime<TItem> {
       !ownMove &&
       isVisibleFirstJump(travelled, this.scrollLength, this.props.drawDistance);
 
-    if (this.visibleFirst) listPerf.count("passVisibleFirst");
+    if (this.visibleFirst) this.perf.count("passVisibleFirst");
 
     const deferred = !overrunning && this.passedInFrame;
 
     if (deferred) {
-      listPerf.count("passDeferred");
+      this.perf.count("passDeferred");
       this.deferPass();
     } else {
       // Замеры уже в раскладке, а компенсация по ним ждёт конца кадра: проход
@@ -1151,16 +1182,16 @@ export class ListRuntime<TItem> {
     // значит запоздать с запросом ровно там, где до кромки осталось меньше кадра.
     this.checkThresholds();
 
-    if (listPerf.enabled) {
-      listPerf.count("scrollEvents");
-      listPerf.sample("scrollPx", travelled);
-      listPerf.sample("velocity", Math.abs(this.velocity.get()));
+    if (this.perf.enabled) {
+      this.perf.count("scrollEvents");
+      this.perf.sample("scrollPx", travelled);
+      this.perf.sample("velocity", Math.abs(this.velocity.get()));
       // Событие, отложившее проход, стоит одних порогов: считать его наравне с
       // выполненным проходом значит занижать цену прохода вчетверо.
-      if (!deferred) listPerf.sample("scrollMs", perfNow() - startedAt);
+      if (!deferred) this.perf.sample("scrollMs", perfNow() - startedAt);
       // Насколько JS отстал от нативного скролла к концу прохода: пустота в
       // кадре начинается там, где это отставание перерастает буфер отрисовки.
-      listPerf.sample(
+      this.perf.sample(
         "lagPx",
         Math.abs((this.adapter?.getOffset?.() ?? fresh) - fresh),
       );
@@ -1293,6 +1324,7 @@ export class ListRuntime<TItem> {
 
   /** Скролл к смещению в координатах контента. */
   scrollToOffset(offset: number, animated = false): void {
+    this.screen.onCommand();
     this.cancelLanding();
     this.releaseLanded();
 
@@ -1316,6 +1348,7 @@ export class ListRuntime<TItem> {
 
   /** Скролл к концу контента — вместе с подвалом и распорками. */
   scrollToEnd(animated = false): void {
+    this.screen.onCommand();
     this.cancelLanding();
     this.releaseLanded();
 
@@ -1382,6 +1415,8 @@ export class ListRuntime<TItem> {
 
     if (index < 0 || index >= this.items.getCount()) return;
 
+    this.screen.onCommand();
+
     const key = this.items.getKey(index);
     const offset = this.getIndexScrollOffset(index, viewPosition, viewOffset);
     // Смещение цели — по свежим замерам на момент переезда, а не вызова.
@@ -1417,7 +1452,24 @@ export class ListRuntime<TItem> {
       }
     }
 
-    if (key !== undefined) this.highlight.request(key, params.highlight);
+    if (key === undefined) return;
+
+    this.highlight.request(key, params.highlight);
+    if (this.perf.enabled) {
+      this.screen.onJump(key, {
+        getPlace: () => {
+          const target = resolveTarget();
+          const position = this.getPositionByKey(key);
+          const limit = Math.max(0, this.contentSize.get() - this.scrollLength);
+
+          return target === undefined || position === undefined
+            ? undefined
+            : position - Math.min(target, limit);
+        },
+        isRiding: () =>
+          this.landing !== undefined || (this.adapter?.isGliding?.() ?? false),
+      });
+    }
   }
 
   /**
@@ -1937,11 +1989,11 @@ export class ListRuntime<TItem> {
   setItemSize(key: string, size: number): void {
     if (!this.metrics.willResize(key, size)) return;
 
-    if (listPerf.enabled) {
+    if (this.perf.enabled) {
       const index = this.metrics.getIndexByKey(key);
 
-      listPerf.count("measureApplied");
-      listPerf.sample(
+      this.perf.count("measureApplied");
+      this.perf.sample(
         "resizePx",
         index === undefined ? 0 : Math.abs(size - this.metrics.getSize(index)),
       );
@@ -1968,7 +2020,7 @@ export class ListRuntime<TItem> {
 
     if (compensated && !this.initialScroll.isActive()) {
       if (tooFast) {
-        listPerf.count("mvcpSkippedFast");
+        this.perf.count("mvcpSkippedFast");
       } else {
         this.mvcp.capture("размер", this.isGrowingAtEnd(key));
       }
@@ -2142,67 +2194,12 @@ export class ListRuntime<TItem> {
    */
   calculateItemsInView(): void {
     this.store.batch(() => this.calculateItemsInViewNow());
-    if (listPerf.enabled) this.reportCoverage();
-  }
-
-  /** Подписка замера на то, что нарисовано. */
-  setCoverageListener(
-    listener: ((coverage: IListCoverage) => void) | undefined,
-  ): void {
-    this.coverageListener = listener;
-  }
-
-  /**
-   * Отдать замеру отрезки закрытых строк.
-   *
-   * Микрозадачей, а не сразу: сигналы прохода React применяет своей
-   * микрозадачей, поставленной раньше этой, — и только после неё строки
-   * закоммичены. Отдать их сейчас значило бы снова мерить намерение.
-   */
-  private reportCoverage(): void {
-    if (this.coverageListener === undefined || this.coverageScheduled) return;
-
-    this.coverageScheduled = true;
-    queueMicrotask(() => {
-      this.coverageScheduled = false;
-      this.coverageListener?.(this.getCoverage());
-    });
-  }
-
-  private getCoverage(): IListCoverage {
-    const origin = this.getContentOrigin();
-    const rows: { start: number; end: number }[] = [];
-
-    for (let id = 0; id < this.pool.getCount(); id++) {
-      const key = this.pool.getBinding(id)?.key;
-      const index =
-        key === undefined ? undefined : this.metrics.getIndexByKey(key);
-
-      if (key === undefined || index === undefined) continue;
-      // Ждущая замера строка уведена за пределы контента.
-      if (this.metrics.isPending(key)) continue;
-
-      const position = origin + this.metrics.getPosition(index);
-
-      rows.push({
-        // Зазор перед строкой — пустота по замыслу, а не дыра.
-        start: position - this.metrics.getGap(index),
-        end: position + this.metrics.getSize(index),
-      });
-    }
-
-    rows.sort((a, b) => a.start - b.start);
-
-    return {
-      segments: mergeSegments(rows),
-      start: origin,
-      end: origin + this.metrics.getTotalSize(),
-    };
+    if (this.perf.enabled) this.screen.onLayout();
   }
 
   /** Один проход расчёта внутри общей атомарной публикации сигналов. */
   private calculateItemsInViewNow(): void {
-    const startedAt = listPerf.enabled ? perfNow() : 0;
+    const startedAt = this.perf.enabled ? perfNow() : 0;
 
     if (this.items.getCount() === 0) {
       this.range = { ...EMPTY_RANGE };
@@ -2227,12 +2224,13 @@ export class ListRuntime<TItem> {
 
     if (layoutDebug.enabled) this.reportRange();
 
-    if (listPerf.enabled || layoutDebug.enabled)
+    if (this.perf.enabled || layoutDebug.enabled)
       this.reportBlankSpace("before");
 
     this.bindContainers();
 
-    if (listPerf.enabled || layoutDebug.enabled) this.reportBlankSpace("after");
+    if (this.perf.enabled || layoutDebug.enabled)
+      this.reportBlankSpace("after");
     this.store.set("totalSize", this.getLayerSize());
     this.contentSize.onPublished(this.getLayerSize());
     this.store.set("heldShift", this.heldShift);
@@ -2251,7 +2249,7 @@ export class ListRuntime<TItem> {
       });
     }
 
-    if (listPerf.enabled) this.reportLayoutPass(startedAt);
+    if (this.perf.enabled) this.reportLayoutPass(startedAt);
   }
 
   /** Снятие таймеров и подписок при размонтировании списка. */
@@ -2284,6 +2282,7 @@ export class ListRuntime<TItem> {
     this.releaseLanded();
     this.highlight.dispose();
     this.resize.dispose();
+    this.screen.reset();
   }
 
   /**
@@ -2543,7 +2542,7 @@ export class ListRuntime<TItem> {
 
   /** Применение накопленных изменений раскладки одним проходом. */
   private flushLayout(): void {
-    const startedAt = listPerf.enabled ? perfNow() : 0;
+    const startedAt = this.perf.enabled ? perfNow() : 0;
     // До применения замеров: выросшая строка уводит список от конца так же, как
     // добавленная, — см. {@link MaintainScrollAtEnd.run}.
     const wasAtEnd =
@@ -2591,9 +2590,9 @@ export class ListRuntime<TItem> {
       this.followEnd(wasAtEnd, heldEnd);
     }
 
-    if (listPerf.enabled) {
-      listPerf.count("flush");
-      listPerf.sample("flushMs", perfNow() - startedAt);
+    if (this.perf.enabled) {
+      this.perf.count("flush");
+      this.perf.sample("flushMs", perfNow() - startedAt);
     }
   }
 
@@ -2690,9 +2689,9 @@ export class ListRuntime<TItem> {
       this.scroll = scroll;
       this.scroll = this.mvcp.restore(reason);
 
-      if (listPerf.enabled) {
-        listPerf.count("mvcpRestore");
-        listPerf.sample("mvcpShiftPx", Math.abs(this.scroll - scroll));
+      if (this.perf.enabled) {
+        this.perf.count("mvcpRestore");
+        this.perf.sample("mvcpShiftPx", Math.abs(this.scroll - scroll));
       }
 
       // Второй проход нужен, только если сдвиг разошёлся с предсказанным. Чаще
@@ -2703,7 +2702,7 @@ export class ListRuntime<TItem> {
       // всего буферизованного набора вторым разом за один flush, — и по общим
       // числам он не отделяется от проходов, вызванных событиями скролла.
       if (this.scroll !== predicted || this.heldShift !== predictedHeld) {
-        listPerf.count("mvcpSecondPass");
+        this.perf.count("mvcpSecondPass");
         this.calculateItemsInView();
       }
 
@@ -2744,12 +2743,12 @@ export class ListRuntime<TItem> {
     // строки поверх видимых. Строке, отведённое место которой уже не совпадает
     // с нарисованным, границы нужны именно тогда, когда её никто не двигает.
     const clipMargin = this.atRest ? 0 : this.props.drawDistance / 2;
-    const stickyStartedAt = listPerf.enabled ? perfNow() : 0;
+    const stickyStartedAt = this.perf.enabled ? perfNow() : 0;
     const pinned = this.stickyPublisher.resolve(this.scroll, this.scrollLength);
 
-    if (listPerf.enabled && this.props.sticky?.length) {
-      listPerf.sample("stickyMs", perfNow() - stickyStartedAt);
-      if (pinned.length > 0) listPerf.count("stickyPinned");
+    if (this.perf.enabled && this.props.sticky?.length) {
+      this.perf.sample("stickyMs", perfNow() - stickyStartedAt);
+      if (pinned.length > 0) this.perf.count("stickyPinned");
     }
 
     const pending = this.metrics.getPendingIndices();
@@ -2799,9 +2798,9 @@ export class ListRuntime<TItem> {
       };
     }
 
-    if (listPerf.enabled) {
-      listPerf.count("bind");
-      if (canReuseRequests) listPerf.count("bindCached");
+    if (this.perf.enabled) {
+      this.perf.count("bind");
+      if (canReuseRequests) this.perf.count("bindCached");
     }
 
     // Места в дереве считаются за вычетом сдвига. Сменился он — строки надо
@@ -2874,7 +2873,7 @@ export class ListRuntime<TItem> {
       // а проход раньше него показал бы новые размеры без компенсации.
       if (this.scheduler.isPending()) return;
 
-      listPerf.count("passFill");
+      this.perf.count("passFill");
       this.catchUpLiveScroll();
       this.runScrollPass();
     });
@@ -2942,17 +2941,17 @@ export class ListRuntime<TItem> {
         this.scheduler.isPending() ||
         shouldDeferScrollPass(Date.now() - this.lastFlushAt)
       ) {
-        listPerf.count("passMerged");
+        this.perf.count("passMerged");
 
         return;
       }
 
-      const startedAt = listPerf.enabled ? perfNow() : 0;
+      const startedAt = this.perf.enabled ? perfNow() : 0;
 
       this.catchUpLiveScroll();
       this.runScrollPass();
       this.checkThresholds();
-      listPerf.sample("scrollMs", perfNow() - startedAt);
+      this.perf.sample("scrollMs", perfNow() - startedAt);
     });
   }
 
@@ -3050,13 +3049,13 @@ export class ListRuntime<TItem> {
 
   /** Замер одного прохода раскладки. */
   private reportLayoutPass(startedAt: number): void {
-    listPerf.count("rangeCalc");
-    listPerf.sample("rangeMs", perfNow() - startedAt);
-    listPerf.sample(
+    this.perf.count("rangeCalc");
+    this.perf.sample("rangeMs", perfNow() - startedAt);
+    this.perf.sample(
       "windowItems",
       Math.max(0, this.range.end - this.range.start + 1),
     );
-    listPerf.sample("containers", this.pool.getCount());
+    this.perf.sample("containers", this.pool.getCount());
   }
 
   /**
@@ -3089,16 +3088,16 @@ export class ListRuntime<TItem> {
     });
 
     if (stage === "before") {
-      listPerf.count("blankFrames");
-      listPerf.sample("blankPx", blank);
+      this.perf.count("blankFrames");
+      this.perf.sample("blankPx", blank);
 
       return;
     }
 
     // Осталось непокрытым даже после привязки: строк на это место у списка нет
     // вовсе. Всё остальное — задержка коммита, а не расчёта.
-    listPerf.count("blankAfterBind");
-    listPerf.sample("blankAfterPx", blank);
+    this.perf.count("blankAfterBind");
+    this.perf.sample("blankAfterPx", blank);
   }
 
   /**

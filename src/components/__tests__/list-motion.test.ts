@@ -110,6 +110,8 @@ const setup = ({ horizontal = false, sticky = [] as unknown[] } = {}) => {
   };
   const geometry = { position: 0, size: ROW, limit: undefined };
   const onItemCommitted = jest.fn();
+  const removeRowNode = jest.fn();
+  const addRowNode = jest.fn((_id: number, _node: unknown) => removeRowNode);
   const value = {
     store,
     runtime: {
@@ -119,6 +121,13 @@ const setup = ({ horizontal = false, sticky = [] as unknown[] } = {}) => {
       getKnownItemSize: () => ROW,
       isItemSizeFixed: () => true,
       isItemSizeKnown: () => true,
+      addRowNode,
+      perf: {
+        count: jest.fn(),
+        enabled: false,
+        merge: jest.fn(),
+        sample: jest.fn(),
+      },
       onItemCommitted,
       shouldRecycleItems: () => true,
     },
@@ -136,7 +145,9 @@ const setup = ({ horizontal = false, sticky = [] as unknown[] } = {}) => {
   return {
     expectedShift,
     geometry,
+    addRowNode,
     onItemCommitted,
+    removeRowNode,
     scrollOffset,
     stickyPinned,
     store,
@@ -156,6 +167,7 @@ const setup = ({ horizontal = false, sticky = [] as unknown[] } = {}) => {
       act(() => {
         renderer = TestRenderer.create(
           createElement(ListContextProvider, { value }, child),
+          { createNodeMock: () => ({}) },
         );
       });
 
@@ -423,6 +435,20 @@ describe("плавное изменение размера на экране", (
         ({ type }) => (type as unknown) === "Animated.View",
       ),
     ).toHaveLength(0);
+  });
+
+  it("узел строки известен замеру, пока строка смонтирована", () => {
+    const { addRowNode, bind, removeRowNode, render } = setup();
+
+    bind(200);
+
+    const { renderer } = render(row(0));
+
+    expect(addRowNode).toHaveBeenCalledTimes(1);
+    expect(addRowNode.mock.calls[0]![0]).toBe(0);
+
+    act(() => renderer.unmount());
+    expect(removeRowNode).toHaveBeenCalledTimes(1);
   });
 
   it("смонтированная строка идёт в счёт цены, а перерисованная — нет", () => {

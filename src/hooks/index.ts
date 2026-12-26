@@ -11,6 +11,7 @@ export * from "./useListSharedValues";
 export * from "./useListSignals";
 export * from "./useOwnShift";
 export * from "./useResizeMotion";
+export * from "./useScreenProbe";
 export * from "./useScrollGlide";
 export * from "./useStickyAnchor";
 export * from "./useStickyOrigin";

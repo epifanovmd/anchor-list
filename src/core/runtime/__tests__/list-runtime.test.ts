@@ -3605,9 +3605,19 @@ describe("ListRuntime — чат, растущий с двух сторон", ()
     const wasEnabled = listPerf.enabled;
 
     listPerf.enabled = true;
-    chat.runtime.setCoverageListener(next => seen.push(next));
+    chat.runtime.screen.setListener({
+      onCoverage: next => seen.push(next),
+      onJump: jest.fn(),
+      onPaint: jest.fn(),
+      onTrack: jest.fn(),
+    });
 
     try {
+      // Включённому посреди жизни списка — сразу то, что уже нарисовано.
+      jest.runAllTicks();
+      expect(seen).toHaveLength(1);
+      seen.length = 0;
+
       chat.scrollTo(chat.native.offset + 100);
       chat.scrollTo(chat.native.offset + 100);
       // Не сразу: строки попадают на экран коммитом React.
@@ -3640,7 +3650,7 @@ describe("ListRuntime — чат, растущий с двух сторон", ()
       jest.runAllTicks();
       expect(covering().length).toBeLessThanOrEqual(before);
 
-      chat.runtime.setCoverageListener(undefined);
+      chat.runtime.screen.setListener(undefined);
       seen.length = 0;
       chat.scrollTo(chat.native.offset + 100);
       jest.runAllTicks();

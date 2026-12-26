@@ -14,7 +14,6 @@ import {
   useListHorizontal,
   useListRuntime,
 } from "../model";
-import { listPerf } from "../perf";
 import type { IAnchorListRenderItemProps } from "../types";
 import { getAxisContentStyle, getAxisSize } from "./axis";
 import { shouldMeasureOnBind, shouldMeasureOnLayout } from "./measure-gate";
@@ -82,7 +81,7 @@ export const ListItemContent = memo<IAnchorListItemContentProps>(
 
     const measureCurrentContent = useCallback(() => {
       if (fixedSize) return;
-      listPerf.count("measure");
+      runtime.perf.count("measure");
       const request = ++measureRequest.current;
 
       // `measure` из layout effect читает уже закоммиченный нативный узел и не
@@ -114,7 +113,7 @@ export const ListItemContent = memo<IAnchorListItemContentProps>(
           hasKnownSize: runtime.isItemSizeKnown(itemKey),
         })
       ) {
-        listPerf.count("measureSkipped");
+        runtime.perf.count("measureSkipped");
 
         return;
       }
@@ -129,6 +128,12 @@ export const ListItemContent = memo<IAnchorListItemContentProps>(
       [],
     );
 
+    useEffect(() => {
+      const node = contentRef.current;
+
+      return node ? runtime.addRowNode(id, node) : undefined;
+    }, [id, runtime]);
+
     const handleLayout = useCallback(
       (event: LayoutChangeEvent) => {
         // Сверка идёт с размером, который список знает для этой строки: после
@@ -140,7 +145,7 @@ export const ListItemContent = memo<IAnchorListItemContentProps>(
         const size = getAxisSize(width, height, horizontal);
 
         if (!shouldMeasureOnLayout(size, known)) {
-          listPerf.count("measureSkipped");
+          runtime.perf.count("measureSkipped");
 
           return;
         }
@@ -150,7 +155,7 @@ export const ListItemContent = memo<IAnchorListItemContentProps>(
       [horizontal, itemKey, measureCurrentContent, runtime],
     );
 
-    listPerf.count("cellRender");
+    runtime.perf.count("cellRender");
 
     return (
       <ListItemKeyProvider value={itemKey}>

@@ -29,6 +29,13 @@ const createValue = (): IAnchorListContextValue => ({
     getKnownItemSize: () => undefined,
     shouldRecycleItems: () => false,
     getStickyGeometry: () => undefined,
+    addRowNode: () => () => undefined,
+    perf: {
+      count: () => undefined,
+      enabled: false,
+      merge: () => undefined,
+      sample: () => undefined,
+    },
   } satisfies IAnchorListRuntimeHandle,
   scrollOffset: { value: 0 } as SharedValue<number>,
   layout: {

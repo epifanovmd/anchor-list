@@ -237,6 +237,12 @@ itemsAreEqual={(prev, next) => prev.id === next.id && prev.text === next.text}
 
 См. [Производительность](performance.md#drawdistance).
 
+### `perfLabel?: string`
+
+Имя списка в отчёте [замера](performance.md#встроенный-замер). Нужно, когда
+списков на экране несколько: числа считаются порознь, и без имени это «список» и
+«список 2».
+
 ### `scrollThrottleDistance?: number`
 
 По умолчанию `24`. Через сколько пикселей прокрутки список пересчитывает, какие

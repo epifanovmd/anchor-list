@@ -43,6 +43,8 @@ export interface IAnchorListRuntimeProps<TItem> {
   /** Зазор перед конкретной строкой; перекрывает общий. */
   getItemGap?: (item: TItem, index: number) => number;
   drawDistance: number;
+  /** Имя списка в замере производительности. */
+  perfLabel?: string;
   /**
    * Физических пикселей в точке (`PixelRatio.get()`): позиции строк встают на
    * сетку экрана. Читается при создании ядра.
@@ -177,6 +179,7 @@ export const createRuntimeProps = <TItem>(
     gap = 0,
     getItemGap,
     drawDistance = DEFAULT_DRAW_DISTANCE,
+    perfLabel,
     recycleItems = false,
     itemsAreEqual,
     onStartReachedThreshold = DEFAULT_EDGE_THRESHOLD,
@@ -209,6 +212,7 @@ export const createRuntimeProps = <TItem>(
     gap,
     getItemGap,
     drawDistance,
+    perfLabel,
     recycleItems,
     itemsAreEqual,
     startReachedThreshold: onStartReachedThreshold,

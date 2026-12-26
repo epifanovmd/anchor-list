@@ -12,6 +12,14 @@ export interface IListCoverage {
   end: number;
 }
 
+/** Что коммит довёл до экрана — моментами, с которых пользователь этого ждал. */
+export interface IPaintMarks {
+  /** Список показан; когда его смонтировали. */
+  openedAt?: number;
+  /** Дошли данные; когда они пришли. */
+  changedAt?: number;
+}
+
 /** Пустоты, накопленные UI-потоком с прошлого окна. */
 export interface IBlankFrames {
   frames: number;
@@ -54,6 +62,34 @@ export const mergeSegments = (
   }
 
   return segments;
+};
+
+/** Меньшая незакрытая полоса — округление раскладки, а не дыра в кадре. */
+const MIN_BLANK_PX = 4;
+
+/**
+ * Учесть кадр UI-потока.
+ *
+ * Кадр, а не событие скролла: событий за кадр приходит до трёх, и доля пустых
+ * считалась бы от выдуманного числа. Стоящая лента кадров не прибавляет — но
+ * пустота, которую она ещё не закрыла, видна и в покое.
+ */
+export const addBlankFrame = (
+  counted: IBlankFrames,
+  { px, isMoving }: { px: number; isMoving: boolean },
+): IBlankFrames => {
+  "worklet";
+
+  const isBlank = px > MIN_BLANK_PX;
+
+  if (!isMoving && !isBlank) return counted;
+
+  return {
+    frames: counted.frames + 1,
+    blankFrames: counted.blankFrames + (isBlank ? 1 : 0),
+    sumPx: counted.sumPx + (isBlank ? px : 0),
+    maxPx: isBlank ? Math.max(counted.maxPx, px) : counted.maxPx,
+  };
 };
 
 /** Незакрытая часть вьюпорта, px. */

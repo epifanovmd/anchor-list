@@ -31,11 +31,11 @@ import {
   NO_EXPECTED_SHIFT,
 } from "../core";
 import {
-  useBlankProbe,
   useEdgeSharedValues,
   useInsetEnd,
   useListScrollHandler,
   useListSharedValues,
+  useScreenProbe,
   useScrollGlide,
 } from "../hooks";
 import { ListContextProvider, ListStore } from "../model";
@@ -165,6 +165,7 @@ const AnchorListInner = <TItem,>(
 
   const innerScrollRef = useAnimatedRef<Animated.ScrollView>();
   const scrollRef = refScrollView ?? innerScrollRef;
+  const headerRef = useAnimatedRef<Animated.View>();
   const scrollOffset = useSharedValue(0);
   const expectedShift = useSharedValue(NO_EXPECTED_SHIFT);
   const edgeContentSize = useSharedValue(0);
@@ -612,7 +613,18 @@ const AnchorListInner = <TItem,>(
     ),
   }));
 
-  const blankProbe = useBlankProbe(runtime);
+  useScreenProbe({
+    source: runtime,
+    scrollRef,
+    contentRef: headerRef,
+    scrollOffset,
+    scrollLength: edgeScrollLength,
+    isDragging,
+    isMomentum,
+    isGliding: glide.isGliding,
+    insetEnd,
+    horizontal,
+  });
   const scrollHandler = useListScrollHandler({
     scrollOffset,
     publishedScrollOffset: sharedValues?.scrollOffset,
@@ -627,7 +639,6 @@ const AnchorListInner = <TItem,>(
     onEndDrag: handleScrollEndDrag,
     onMomentumEnd: handleMomentumScrollEnd,
     externalHandlers: scrollHandlers,
-    blankProbe,
   });
 
   const renderItemUntyped = renderItem as (
@@ -705,9 +716,14 @@ const AnchorListInner = <TItem,>(
       {/* Обёртка раскладывается вдоль оси по той же причине, что и слот
           строки: иначе поперечный размер до содержимого не доходит, и
           шапка горизонтального списка не занимает высоту ленты. */}
-      <View style={headerStyle} onLayout={handleHeaderLayout}>
+      <Animated.View
+        ref={headerRef}
+        style={headerStyle}
+        onLayout={handleHeaderLayout}
+        collapsable={false}
+      >
         {header}
-      </View>
+      </Animated.View>
 
       {showsEmpty ? (
         <View style={getEmptySlotStyle(horizontal)}>{empty}</View>

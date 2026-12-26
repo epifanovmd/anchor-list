@@ -2,7 +2,7 @@ import type {
   IAnchorListRef,
   IAnchorListRenderItemProps,
 } from "@epifanovmd/anchor-list";
-import { AnchorList, anchorListPerf } from "@epifanovmd/anchor-list";
+import { AnchorList } from "@epifanovmd/anchor-list";
 import type { FC } from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { StyleSheet } from "react-native";
@@ -22,9 +22,7 @@ import { toListProps } from "../../settings";
 import { ActionChip, Toolbar, useBottomInset } from "../../ui";
 import { HeavyRow } from "./HeavyRow";
 import type { ILoadSettings } from "./load-settings";
-import { PerfPanel } from "./PerfPanel";
 import { useAutoScroll } from "./useAutoScroll";
-import { usePerfReport } from "./usePerfReport";
 
 /** Перед первой строкой остаётся что подгружать. */
 const FIRST_SEQ = 1000;
@@ -41,7 +39,6 @@ export const LoadStage: FC<ILoadStageProps> = ({ settings }) => {
   const { itemCount, renderCostMs, hasStickyDays, isPaged } = settings;
   const listRef = useRef<IAnchorListRef>(null);
   const bottomInset = useBottomInset();
-  const { report, restart } = usePerfReport();
   const { direction, toggle, stop } = useAutoScroll(
     listRef,
     settings.flingScreens,
@@ -65,11 +62,9 @@ export const LoadStage: FC<ILoadStageProps> = ({ settings }) => {
     [hasStickyDays, dayIndices],
   );
   const renderItem = useCallback(
-    ({ item }: IAnchorListRenderItemProps<ChatRowData>) => {
-      anchorListPerf.count("renderItem");
-
-      return <HeavyRow row={item} costMs={renderCostMs} />;
-    },
+    ({ item }: IAnchorListRenderItemProps<ChatRowData>) => (
+      <HeavyRow row={item} costMs={renderCostMs} />
+    ),
     [renderCostMs],
   );
 
@@ -94,9 +89,7 @@ export const LoadStage: FC<ILoadStageProps> = ({ settings }) => {
           title={"К концу"}
           onPress={() => listRef.current?.scrollToEnd()}
         />
-        <ActionChip title={"Замер заново"} onPress={restart} />
       </Toolbar>
-      <PerfPanel report={report} />
       <AnchorList
         {...toListProps(settings)}
         ref={listRef}
