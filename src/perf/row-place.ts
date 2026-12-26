@@ -35,12 +35,16 @@ export const getPlaceInContent = (
 
 /** Меньшая разница — округление раскладки, pt. */
 const SAME_PLACE = 0.5;
+/** Сдвиг ленты и строки совпали с точностью до шага нативного слоя, pt. */
+const SAME_SHIFT = 1;
 /** Дольше неподтверждённое место не ждёт: раскладку сменил не список, мс. */
 const PENDING_MS = 500;
 
 /** Место строки, которое уже на экране, и то, что до него ещё не дошло. */
 export interface IPlaceGate {
   shown: number;
+  /** Смещение ленты, при котором оно показано. */
+  offset: number;
   /** Последний подтверждённый коммит. */
   commit: number;
   pending: number | undefined;
@@ -51,6 +55,8 @@ export interface IPlaceGate {
 
 /** Что видно на кадре. */
 export interface IPlaceGateFrame {
+  /** Смещение ленты. */
+  offset: number;
   place: number;
   /** Номер последнего коммита, о котором сообщило ядро. */
   commit: number;
@@ -70,13 +76,14 @@ export interface IPlaceGateFrame {
  */
 export const passPlace = (
   gate: IPlaceGate | undefined,
-  { place, commit, now }: IPlaceGateFrame,
+  { place, commit, offset, now }: IPlaceGateFrame,
 ): IPlaceGate => {
   "worklet";
 
   const accept = (isAnimated: boolean): IPlaceGate => ({
     commit,
     isAnimated,
+    offset,
     pending: undefined,
     pendingSince: now,
     shown: place,
@@ -90,6 +97,13 @@ export const passPlace = (
     return accept(false);
   }
   if (gate.isAnimated) return accept(true);
+
+  // Лента сдвинулась на столько же: монтирование уже было, а слово ядра ещё в
+  // пути. Так на Android.
+  const shift = place - gate.shown;
+
+  if (Math.abs(offset - gate.offset - shift) <= SAME_SHIFT)
+    return accept(false);
   if (gate.pending === undefined) {
     return { ...gate, pending: place, pendingSince: now };
   }

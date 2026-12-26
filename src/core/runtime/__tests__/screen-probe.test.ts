@@ -239,6 +239,17 @@ describe("ScreenProbe", () => {
       expect(list.nodes.at(-1)).toBe(rowNode);
     });
 
+    it("строка ровно у кромки — первая, хотя смещение округлено до пикселя", () => {
+      // Android отдаёт смещение в пикселях. Возьмись проба за следующую — вставка
+      // между ними законно сдвинула бы её и попала в отчёт ошибкой.
+      const list = setup();
+
+      list.state.scroll = 300.3;
+      list.settle();
+
+      expect(list.tracked.at(-1)?.key).toBe("k3");
+    });
+
     it("у конца — последняя, и ехать ей можно", () => {
       const list = setup();
 

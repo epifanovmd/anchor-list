@@ -1,6 +1,7 @@
 import type { ContainerPool, ListMetrics } from "../../model";
 import type { IListCoverage, IPaintMarks, IScreenNode } from "../../perf";
 import { mergeSegments } from "../../perf";
+import { EDGE_TOLERANCE } from "../mvcp";
 
 /** Столько лента должна простоять, чтобы выбрать, за какой строкой следить, мс. */
 const TRACK_DELAY_MS = 150;
@@ -360,7 +361,7 @@ export class ScreenProbe {
 
       if (!row) continue;
       if (isEnd) picked = row;
-      else if (metrics.getPosition(index) >= top) return row;
+      else if (metrics.getPosition(index) >= top - EDGE_TOLERANCE) return row;
     }
 
     return picked;

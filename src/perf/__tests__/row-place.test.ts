@@ -29,11 +29,13 @@ describe("getPlaceInContent", () => {
 });
 
 describe("passPlace", () => {
-  const run = (frames: Omit<IPlaceGateFrame, "now">[]) => {
+  const run = (
+    frames: (Omit<IPlaceGateFrame, "now" | "offset"> & { offset?: number })[],
+  ) => {
     let gate: IPlaceGate | undefined;
 
     return frames.map((frame, index) => {
-      gate = passPlace(gate, { ...frame, now: index * FRAME });
+      gate = passPlace(gate, { offset: 1000, ...frame, now: index * FRAME });
 
       return gate.shown;
     });
@@ -48,6 +50,17 @@ describe("passPlace", () => {
         { commit: 2, place: 3064 },
       ]),
     ).toEqual([240, 240, 240, 3064]);
+  });
+
+  it("лента сдвинулась вместе со строкой — значит, раскладка уже на экране", () => {
+    // Android монтирует раньше, чем JS успевает доложить: ожидание его слова
+    // само дало бы рывок на всю высоту вставки.
+    expect(
+      run([
+        { commit: 1, offset: 1000, place: 1168 },
+        { commit: 1, offset: 1552.4, place: 1720.3 },
+      ]),
+    ).toEqual([1168, 1720.3]);
   });
 
   it("подтверждённый коммит принимается сразу: рывок на кадр не теряется", () => {

@@ -111,6 +111,7 @@ export const useRowProbe = ({
     const next = passPlace(gate.value, {
       commit: commit.value,
       now,
+      offset: scrollOffset.value,
       place: getPlaceInContent(box, content, horizontal),
     });
 
