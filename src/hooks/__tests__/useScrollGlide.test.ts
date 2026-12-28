@@ -98,6 +98,7 @@ const setup = ({
   horizontal = false,
   /** Нативный слой применяет команду кадром позже — как на устройстве. */
   isLagging = false,
+  followsGrowth = false,
 } = {}) => {
   mockReactions.length = 0;
   mockScrollTo.mockReset();
@@ -125,6 +126,7 @@ const setup = ({
       insetEnd,
       isDragging,
       scrollAdjust,
+      followsGrowth,
       scrollLength: sharedValue(VIEWPORT),
       scrollOffset,
       scrollRef: {} as IScrollGlideOptions["scrollRef"],
@@ -246,6 +248,31 @@ describe("useScrollGlide", () => {
     expect(path[0]! - before).toBeLessThan(100);
     expect(path.at(-1)).toBeLessThan(END + 200);
     expect(run(200).at(-1)).toBe(END + 200);
+  });
+
+  it("ответ растёт порциями: лента едет ровно и встаёт у конца", () => {
+    const { glide, run, totalSize } = setup({
+      followsGrowth: true,
+      offset: END,
+    });
+    let height = CONTENT;
+    const path: number[] = [];
+
+    for (let line = 0; line < 20; line++) {
+      height += 24;
+      totalSize.value = height;
+      glide.start();
+      path.push(...run(FRAME_MS * 8));
+    }
+
+    const steps = path.slice(80).map((to, i) => to - path[79 + i]!);
+
+    expect(isAscending(path)).toBe(true);
+    // Порция — 3 px на кадр; толчок был бы вдвое быстрее и почти до нуля.
+    expect(Math.max(...steps)).toBeLessThan(4.5);
+    expect(Math.min(...steps)).toBeGreaterThan(1.5);
+    expect(run(1500).at(-1)).toBe(height - VIEWPORT);
+    expect(glide.isGliding.value).toBe(false);
   });
 
   it("палец забирает ленту сразу и насовсем", () => {

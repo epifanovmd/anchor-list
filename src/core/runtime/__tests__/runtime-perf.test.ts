@@ -25,6 +25,7 @@ const createProps = (
   keyExtractor: item => item,
   maintainScrollAtEnd: true,
   maintainScrollAtEndAnimated: false,
+  maintainScrollAtEndGrowth: "hold",
   maintainScrollAtEndThreshold: 0.1,
   maintainVisibleContentPositionData: true,
   maintainVisibleContentPositionSize: true,

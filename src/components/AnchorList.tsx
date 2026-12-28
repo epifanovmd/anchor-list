@@ -233,6 +233,7 @@ const AnchorListInner = <TItem,>(
     scrollOffset,
     isDragging,
     scrollAdjust: edgeScrollAdjust,
+    followsGrowth: props.maintainScrollAtEnd?.growth === "follow",
   });
   const insetEndLayout = useInsetEnd({
     insetEnd,

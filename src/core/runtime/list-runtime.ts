@@ -2190,10 +2190,12 @@ export class ListRuntime<TItem> {
    *
    * Держать нечего, пока рост поглощает распорка {@link AnchoredEndSpace}: конец
    * ленты от него не сдвигается, и сдвиг увёл бы вверх строку, поднятую к кромке.
+   * И когда лента едет за растущей строкой сама.
    */
   private isGrowingAtEnd(key: string): boolean {
     return (
       this.props.maintainScrollAtEnd &&
+      this.props.maintainScrollAtEndGrowth === "hold" &&
       (this.store.peek("anchoredEndSpaceSize") ?? 0) <= 0 &&
       !this.isLeavingEnd() &&
       (this.metrics.hasMeasured(key) ||

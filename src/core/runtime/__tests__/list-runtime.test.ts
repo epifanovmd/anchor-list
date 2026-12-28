@@ -42,6 +42,7 @@ const createProps = (
   maintainScrollAtEndThreshold: 0.1,
   maintainScrollAtEnd: false,
   maintainScrollAtEndAnimated: false,
+  maintainScrollAtEndGrowth: "hold",
   maintainVisibleContentPositionData: false,
   maintainVisibleContentPositionSize: false,
   ...overrides,
@@ -5934,7 +5935,7 @@ describe("ListRuntime — ответ, растущий у конца", () => {
     expect(adapter.scrollToEnd).toHaveBeenCalledWith(true);
   });
 
-  it("без распорки низ растущей строки держится на месте", () => {
+  it("без growth низ растущей строки держится на месте", () => {
     const { store, runtime } = createAnswer();
     const before = store.peek("scrollAdjust") ?? 0;
 
@@ -5942,5 +5943,18 @@ describe("ListRuntime — ответ, растущий у конца", () => {
     rest();
 
     expect((store.peek("scrollAdjust") ?? 0) - before).toBe(30);
+  });
+
+  it("growth: follow — рост не толкает ленту, за концом она едет сама", () => {
+    const { store, runtime, adapter } = createAnswer({
+      maintainScrollAtEndGrowth: "follow",
+    });
+    const before = store.peek("scrollAdjust");
+
+    runtime.setItemSize(LAST, 130);
+    rest();
+
+    expect(store.peek("scrollAdjust")).toBe(before);
+    expect(adapter.scrollToEnd).toHaveBeenCalledWith(true);
   });
 });

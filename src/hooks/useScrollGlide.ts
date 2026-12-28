@@ -17,6 +17,7 @@ import {
   easeRetarget,
   getEndOffset,
   getGlideOffset,
+  stepFollow,
 } from "../core/scroll/scroll-glide";
 import { useOwnShift } from "./useOwnShift";
 
@@ -38,6 +39,13 @@ const HOLD_MS = 250;
  * сдвинуть строку, к которой только что перешли.
  */
 const JUMP_SETTLE_MS = 300;
+/**
+ * Часы следования, мс: счётчик кадров, а не длительность — ход кончается, когда
+ * лента догнала конец.
+ */
+const FOLLOW_CLOCK_MS = 600_000;
+/** Кадр, если прошлого ещё не было, мс. */
+const DEFAULT_FRAME_MS = 1000 / 60;
 /** Меньшая смена высоты контента — округление, а не новая цель, px. */
 const SAME_HEIGHT = 0.5;
 
@@ -50,6 +58,8 @@ const PINNED = 3;
 const JUMPED = 4;
 /** Цель хода — конец контента, где бы он ни был. */
 const TO_END = -1;
+/** Догоняем растущий конец; см. {@link stepFollow}. */
+const FOLLOWING = 5;
 
 export interface IScrollGlideOptions {
   insetEnd: SharedValue<number> | undefined;
@@ -62,6 +72,8 @@ export interface IScrollGlideOptions {
   horizontal: boolean;
   scrollOffset: SharedValue<number>;
   isDragging: SharedValue<boolean>;
+  /** Конец растёт порциями: ход за ним не перезапускается, а сохраняет скорость. */
+  followsGrowth: boolean;
   /** Собственный сдвиг списка: ушёл в нативный слой и двигает смещение сам. */
   scrollAdjust: SharedValue<number>;
 }
@@ -105,6 +117,7 @@ export const useScrollGlide = ({
   scrollOffset,
   isDragging,
   scrollAdjust,
+  followsGrowth,
 }: IScrollGlideOptions): IScrollGlide => {
   const phase = useSharedValue(IDLE);
   const time = useSharedValue(0);
@@ -115,6 +128,9 @@ export const useScrollGlide = ({
   /** Куда едем; {@link TO_END} — к концу. */
   const target = useSharedValue(TO_END);
   const baseAtStart = useSharedValue(0);
+  /** Скорость хода, px/с, и показание часов на прошлом кадре. */
+  const velocity = useSharedValue(0);
+  const clock = useSharedValue(0);
   const ownShift = useOwnShift(scrollAdjust, scrollOffset);
   /** Сдвиг, бывший в пути на старте: в цели он уже учтён, раскладка новая. */
   const knownShift = useSharedValue(0);
@@ -130,7 +146,28 @@ export const useScrollGlide = ({
     (to: number) => {
       "worklet";
 
-      const wasGliding = phase.value === GLIDING;
+      // Конец и так читается каждый кадр: перезапуск только сбил бы скорость.
+      if (phase.value === FOLLOWING && to === TO_END) return;
+
+      if (
+        followsGrowth &&
+        phase.value === GLIDING &&
+        to === TO_END &&
+        target.value === TO_END
+      ) {
+        phase.value = FOLLOWING;
+        // Без пропущенного кадра: первое показание часов — уже целый кадр хода.
+        clock.value = -DEFAULT_FRAME_MS;
+        time.value = 0;
+        time.value = withTiming(FOLLOW_CLOCK_MS, {
+          duration: FOLLOW_CLOCK_MS,
+          easing: t => t,
+        });
+
+        return;
+      }
+
+      const wasGliding = phase.value === GLIDING || phase.value === FOLLOWING;
 
       from.value = wasGliding ? requested.value : scrollOffset.value;
       requested.value = from.value;
@@ -145,6 +182,8 @@ export const useScrollGlide = ({
       if (!wasGliding) ownShift.take();
       knownShift.value = ownShift.state.value.pending;
       phase.value = GLIDING;
+      velocity.value = 0;
+      clock.value = 0;
       time.value = 0;
       time.value = withTiming(1, { duration: GLIDE_MS, easing: t => t });
     },
@@ -163,6 +202,9 @@ export const useScrollGlide = ({
       ownShift,
       knownShift,
       time,
+      velocity,
+      clock,
+      followsGrowth,
     ],
   );
 
@@ -229,6 +271,32 @@ export const useScrollGlide = ({
         takeShift();
         move(target.value === TO_END ? end : Math.min(target.value, end));
       }
+      if (frame.phase === FOLLOWING) {
+        requested.value += takeShift();
+
+        const elapsed = frame.time - clock.value;
+
+        // Реакция срабатывает и на раскладку посреди кадра: шаг — только по часам.
+        if (elapsed <= 0) return;
+        clock.value = frame.time;
+
+        const next = stepFollow({
+          offset: requested.value,
+          velocity: velocity.value,
+          end,
+          elapsed,
+        });
+
+        velocity.value = next.velocity;
+        move(next.offset);
+
+        if (next.velocity === 0) {
+          phase.value = IDLE;
+          cancelAnimation(time);
+        }
+
+        return;
+      }
       if (frame.phase !== GLIDING) return;
 
       // Свой сдвиг двигает смещение вместе с контентом: начало пути едет с ним.
@@ -255,13 +323,19 @@ export const useScrollGlide = ({
         ? easeRetarget(frame.time)
         : easeGlide(frame.time);
 
-      move(
-        getGlideOffset({
-          from: from.value,
-          end: target.value === TO_END ? end : Math.min(target.value, end),
-          progress,
-        }),
-      );
+      const offset = getGlideOffset({
+        from: from.value,
+        end: target.value === TO_END ? end : Math.min(target.value, end),
+        progress,
+      });
+      const elapsed = (frame.time - clock.value) * GLIDE_MS;
+
+      // Со скоростью, на которой ход застанет новый конец, он и продолжится.
+      if (elapsed > 0) {
+        velocity.value = ((offset - requested.value) / elapsed) * 1000;
+        clock.value = frame.time;
+      }
+      move(offset);
 
       // Доехав до строки, лента ещё немного стоит на ней: клавиатура, тронувшаяся
       // посреди хода, могла не доехать.

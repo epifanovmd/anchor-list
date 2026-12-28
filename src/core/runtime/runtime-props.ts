@@ -67,6 +67,8 @@ export interface IAnchorListRuntimeProps<TItem> {
   maintainScrollAtEndThreshold: number;
   maintainScrollAtEnd: boolean;
   maintainScrollAtEndAnimated: boolean;
+  /** Что делать, когда растёт строка у конца. */
+  maintainScrollAtEndGrowth: "hold" | "follow";
 
   /** Компенсировать вставку и удаление элементов выше вьюпорта. */
   maintainVisibleContentPositionData: boolean;
@@ -220,6 +222,7 @@ export const createRuntimeProps = <TItem>(
     maintainScrollAtEndThreshold,
     maintainScrollAtEnd: !!maintainScrollAtEnd,
     maintainScrollAtEndAnimated: maintainScrollAtEnd?.animated ?? false,
+    maintainScrollAtEndGrowth: maintainScrollAtEnd?.growth ?? "hold",
     maintainVisibleContentPositionData:
       maintainVisibleContentPosition?.data ?? false,
     maintainVisibleContentPositionSize:

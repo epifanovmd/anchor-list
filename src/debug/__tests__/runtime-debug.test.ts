@@ -24,6 +24,7 @@ const createProps = (data: IRow[]): IAnchorListRuntimeProps<IRow> => ({
   maintainScrollAtEndThreshold: 0.1,
   maintainScrollAtEnd: false,
   maintainScrollAtEndAnimated: false,
+  maintainScrollAtEndGrowth: "hold",
   maintainVisibleContentPositionData: true,
   maintainVisibleContentPositionSize: true,
 });

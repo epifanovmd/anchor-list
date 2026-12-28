@@ -446,6 +446,7 @@ interface IAnchorListItemResizeAnimation {
 interface IAnchorListMaintainScrollAtEnd {
   onlyWhenAtEnd?: boolean;
   animated?: boolean;
+  growth?: "hold" | "follow";
 }
 ```
 
@@ -453,6 +454,7 @@ interface IAnchorListMaintainScrollAtEnd {
 | --- | --- | --- |
 | `onlyWhenAtEnd` | `false` | Прилипать только если пользователь уже у конца |
 | `animated` | `false` | Доводить позицию анимацией, а не мгновенно |
+| `growth` | `"hold"` | Что делать, когда у конца растёт уже показанная строка: `"hold"` — держать её низ, `"follow"` — ровно ехать за концом. Вместе с `animated` — см. [Растущий ответ](scrolling.md#растущий-ответ) |
 
 Сам факт наличия объекта включает механику; `undefined` её выключает.
 
@@ -832,6 +834,7 @@ Android: так контент едет за клавиатурой без ры�
 | `animateItemResize` | `false` |
 | `animateItemResize.duration` | `250` |
 | `maintainScrollAtEnd.animated` | `false` |
+| `maintainScrollAtEnd.growth` | `"hold"` |
 | `maintainScrollAtEnd.onlyWhenAtEnd` | `false` |
 | `sticky[].mode` | `"container"` |
 | `sticky[].offset` | высота распорки `insetEnd` у конечной кромки, `0` у начальной |
