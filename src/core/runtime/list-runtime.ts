@@ -454,6 +454,7 @@ export class ListRuntime<TItem> {
       // В координатах элементов, как и смещение выше: иначе граница скролла,
       // посчитанная из этой высоты, разъедется со смещением на высоту шапки.
       getContentSize: () => this.contentSize.get() - this.getContentOrigin(),
+      getMinScroll: () => -this.getContentOrigin(),
       shouldRestorePosition: index => this.canAnchorAt(index),
       absorb: applied => this.absorbShift(applied),
       shiftStep: props.shiftStep,

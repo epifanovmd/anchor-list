@@ -5796,3 +5796,42 @@ describe("ListRuntime — плавное изменение размера", () 
     expect(stand.shiftOf("m38")).toBe(0);
   });
 });
+
+describe("ListRuntime — удержание позиции под шапкой", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    globalThis.requestAnimationFrame = (callback: FrameRequestCallback) =>
+      setTimeout(() => callback(0), 16) as unknown as number;
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("список с шапкой стоит в самом верху — новая строка его не толкает", () => {
+    // Верх списка — это минус высота шапки, а не ноль: иначе компенсация
+    // «поднимала» бы ленту на шапку, а нативный слой возвращал её обратно.
+    const data = rows(2);
+    const { store, runtime } = createRuntime(data, {
+      maintainVisibleContentPositionData: true,
+      maintainVisibleContentPositionSize: true,
+    });
+
+    runtime.setHeaderSize(8);
+    runtime.setContentSize(8 + 2 * ITEM_SIZE + 400);
+    runtime.setScroll(0);
+    rest();
+
+    const before = store.peek("scrollAdjust") ?? 0;
+
+    runtime.setProps(
+      createProps([...data, ...rows(1, "new")], {
+        maintainVisibleContentPositionData: true,
+        maintainVisibleContentPositionSize: true,
+      }),
+    );
+    rest();
+
+    expect(store.peek("scrollAdjust") ?? 0).toBe(before);
+  });
+});

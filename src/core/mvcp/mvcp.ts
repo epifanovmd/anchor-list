@@ -33,6 +33,8 @@ export interface IMvcpOptions {
    * разъехавшись, они дали бы компенсацию, промахивающуюся у края контента.
    */
   getContentSize: () => number;
+  /** Самый верх прокрутки в тех же координатах; без него — ноль. */
+  getMinScroll?: () => number;
   /** Разрешён ли элемент как якорь восстановления. */
   shouldRestorePosition?: (index: number) => boolean;
   /**
@@ -242,6 +244,7 @@ export class MaintainVisibleContentPosition {
       residual: this.residual,
       contentSize: this.options.getContentSize(),
       scrollLength: this.options.getScrollLength(),
+      minScroll: this.options.getMinScroll?.(),
       step: this.options.shiftStep,
     });
   }

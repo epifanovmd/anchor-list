@@ -19,6 +19,14 @@ export interface IShiftInput {
   contentSize: number;
   scrollLength: number;
   /**
+   * Самый верх прокрутки; по умолчанию — ноль.
+   *
+   * Смещение считается от первой строки, поэтому над ней, у шапки, оно
+   * отрицательное: с нулём вместо этой границы лента, стоящая в самом верху,
+   * сдвигалась бы на высоту шапки при каждой вставке.
+   */
+  minScroll?: number;
+  /**
    * Шаг, которым нативный слой умеет сдвигать; по умолчанию — точка.
    *
    * iOS отбрасывает сдвиг меньше половины точки, и целая точка там — верный шаг.
@@ -73,12 +81,13 @@ export const solveShift = ({
   residual,
   contentSize,
   scrollLength,
+  minScroll = 0,
   step = MIN_SHIFT,
 }: IShiftInput): IShiftSolution => {
   const wanted = moved + residual;
-  const maxScroll = Math.max(0, contentSize - scrollLength);
+  const maxScroll = Math.max(minScroll, contentSize - scrollLength);
   const settled = Math.min(scroll, maxScroll);
-  const target = Math.min(Math.max(0, scroll + wanted), maxScroll);
+  const target = Math.min(Math.max(minScroll, scroll + wanted), maxScroll);
   const exact = target - settled;
   const applied = Math.round(exact / step) * step;
   const clamped = target !== scroll + wanted;
