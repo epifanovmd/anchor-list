@@ -8,7 +8,7 @@ const PUBLISHED_HISTORY = 6;
 
 /** Зависимости учёта высоты контента. */
 export interface IContentSizeOptions {
-  /** Высота слоя строк: ровно та, что уходит в дерево. */
+  /** Высота строк и распорки конца: ровно та, что уходит в дерево. */
   metrics: Pick<ListMetrics, "getTotalSize">;
   /** Идёт ожидание пересчёта раскладки — замер относится к прошлому кадру. */
   isFlushPending: () => boolean;

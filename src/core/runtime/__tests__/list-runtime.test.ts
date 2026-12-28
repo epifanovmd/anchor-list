@@ -5835,3 +5835,103 @@ describe("ListRuntime — удержание позиции под шапкой"
     expect(store.peek("scrollAdjust") ?? 0).toBe(before);
   });
 });
+
+describe("ListRuntime — ответ, растущий у конца", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    globalThis.requestAnimationFrame = (callback: FrameRequestCallback) =>
+      setTimeout(() => callback(0), 16) as unknown as number;
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  const LAST = "k9";
+
+  /** Лента стоит у конца; последняя строка растёт замерами. */
+  const createAnswer = (
+    overrides: Partial<IAnchorListRuntimeProps<IRow>> = {},
+  ) => {
+    const list = createRuntime(rows(10), {
+      getFixedItemSize: undefined,
+      maintainScrollAtEnd: true,
+      maintainScrollAtEndAnimated: true,
+      maintainVisibleContentPositionData: true,
+      maintainVisibleContentPositionSize: true,
+      drawDistance: 1000,
+      ...overrides,
+    });
+    const { store, runtime, adapter } = list;
+    const getHeight = () =>
+      (store.peek("totalSize") ?? 0) +
+      (store.peek("anchoredEndSpaceSize") ?? 0);
+
+    for (let i = 0; i < 10; i++) runtime.setItemSize(`k${i}`, ITEM_SIZE);
+    rest();
+    runtime.setContentSize(getHeight());
+    (adapter.getOffset as jest.Mock).mockReturnValue(
+      getHeight() - SCROLL_LENGTH,
+    );
+    runtime.setScroll(getHeight() - SCROLL_LENGTH);
+    rest();
+    (adapter.scrollToEnd as jest.Mock).mockClear();
+
+    return { ...list, getHeight };
+  };
+
+  /** Вопрос — предпоследняя строка, поднятая к верхней кромке. */
+  const anchored = { anchoredEndSpace: { anchorIndex: 8 } };
+
+  it("пока место под ответ зарезервировано, лента не двигается", () => {
+    // Держи список низ растущей строки — вопрос уползал бы вверх на каждой
+    // строке ответа и падал обратно, когда распорка сожмётся.
+    const { store, runtime, adapter } = createAnswer(anchored);
+    const before = store.peek("scrollAdjust");
+
+    for (const size of [130, 220, 340]) {
+      runtime.setItemSize(LAST, size);
+      rest();
+    }
+
+    expect(store.peek("scrollAdjust")).toBe(before);
+    expect(adapter.scrollToEnd).not.toHaveBeenCalled();
+    // Высота контента не меняется, и нативный слой о ней молчит: списку надо
+    // самому помнить, что рост съела распорка, — иначе лента «ушла от конца».
+    expect(store.peek("distanceFromEnd")).toBeLessThanOrEqual(0);
+    expect(store.peek("isWithinMaintainScrollAtEndThreshold")).toBe(true);
+  });
+
+  it("распорка сжимается вместе с ростом строки, а не следом", () => {
+    const { store, runtime, getHeight } = createAnswer(anchored);
+    const height = getHeight();
+    const heights: number[] = [];
+
+    store.listen("totalSize", () => heights.push(getHeight()));
+    runtime.setItemSize(LAST, 160);
+    rest();
+
+    expect(heights.length).toBeGreaterThan(0);
+    expect(new Set(heights)).toEqual(new Set([height]));
+  });
+
+  it("ответ перерос распорку — лента едет к концу", () => {
+    const { store, runtime, adapter } = createAnswer(anchored);
+
+    runtime.setItemSize(LAST, 700);
+    rest();
+
+    expect(store.peek("anchoredEndSpaceSize")).toBe(0);
+    expect(adapter.scrollToEnd).toHaveBeenCalledWith(true);
+  });
+
+  it("без распорки низ растущей строки держится на месте", () => {
+    const { store, runtime } = createAnswer();
+    const before = store.peek("scrollAdjust") ?? 0;
+
+    runtime.setItemSize(LAST, 130);
+    rest();
+
+    expect((store.peek("scrollAdjust") ?? 0) - before).toBe(30);
+  });
+});

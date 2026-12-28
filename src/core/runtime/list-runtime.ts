@@ -431,7 +431,9 @@ export class ListRuntime<TItem> {
     });
     this.scheduler = new LayoutScheduler(() => this.flushLayout(), this.perf);
     this.contentSize = new ContentSize({
-      metrics: { getTotalSize: () => this.getLayerSize() },
+      // Распорку список тоже раскладывает сам: её сжатие под растущей строкой
+      // нативной высоты не меняет, и замера о нём не будет.
+      metrics: { getTotalSize: () => this.getOwnSize() },
       isFlushPending: () => this.scheduler.isPending(),
     });
 
@@ -722,6 +724,11 @@ export class ListRuntime<TItem> {
     return limit === undefined ? undefined : limit - this.heldShift;
   }
 
+  /** Высота всего, что раскладывает сам список: строки и распорка под ними. */
+  private getOwnSize(): number {
+    return this.getLayerSize() + (this.store.peek("anchoredEndSpaceSize") ?? 0);
+  }
+
   /** Высота слоя строк: метрики без сдвига, принятого вместо скролла. */
   private getLayerSize(): number {
     return this.metrics.getTotalSize() - this.heldShift;
@@ -952,7 +959,6 @@ export class ListRuntime<TItem> {
       if (isAnimated) this.resize.apply(clamped);
     });
 
-    this.endSpace.update();
     this.checkThresholds();
     if (initialChanged) this.initialScroll.apply();
 
@@ -1039,7 +1045,6 @@ export class ListRuntime<TItem> {
     this.store.set("scrollLength", length);
     this.publishGeometry();
     this.calculateItemsInView();
-    this.endSpace.update();
     this.checkThresholds();
     this.didLayout = true;
     this.initialScroll.apply();
@@ -2178,10 +2183,14 @@ export class ListRuntime<TItem> {
    * по верхней строке толкнуло бы всё под правкой вниз, а прилипание к концу
    * тут же повезло бы обратно. Новой строки это не касается — её приезд и есть
    * то движение, которое пользователь должен увидеть.
+   *
+   * Держать нечего, пока рост поглощает распорка {@link AnchoredEndSpace}: конец
+   * ленты от него не сдвигается, и сдвиг увёл бы вверх строку, поднятую к кромке.
    */
   private isGrowingAtEnd(key: string): boolean {
     return (
       this.props.maintainScrollAtEnd &&
+      (this.store.peek("anchoredEndSpaceSize") ?? 0) <= 0 &&
       !this.isLeavingEnd() &&
       (this.metrics.hasMeasured(key) ||
         this.isInsertedBetween(this.metrics.getIndexByKey(key) ?? 0)) &&
@@ -2235,7 +2244,10 @@ export class ListRuntime<TItem> {
     if (this.perf.enabled || layoutDebug.enabled)
       this.reportBlankSpace("after");
     this.store.set("totalSize", this.getLayerSize());
-    this.contentSize.onPublished(this.getLayerSize());
+    // Тем же снимком, что и высота строк: порознь конец ленты на кадр уезжал бы
+    // на высоту прироста и возвращался.
+    this.endSpace.update();
+    this.contentSize.onPublished(this.getOwnSize());
     this.store.set("heldShift", this.heldShift);
     this.publishVisibleRange();
     this.publishGeometry();
@@ -2602,7 +2614,6 @@ export class ListRuntime<TItem> {
     // элементов и кадр снова сходятся: другого может и не прийти.
     if (this.contentSize.applyDeferred()) this.publishGeometry();
 
-    this.endSpace.update();
     this.checkThresholds();
     this.initialScroll.apply();
     this.readiness.reveal();
