@@ -46,9 +46,9 @@ export interface IAnchorListItemContentProps {
  * Здесь же живёт измерение размера строки вдоль оси скролла — высоты в
  * вертикальном списке, ширины в горизонтальном, — и оно устроено осторожнее,
  * чем кажется:
- * - размер читается через `measure` после коммита, а `onLayout` служит лишь
+ * - размер читается через `measureLayout` после коммита, а `onLayout` служит лишь
  *   триггером: событие может прийти с геометрией, посчитанной до смены
- *   содержимого, а `measure` читает узел таким, какой он есть сейчас;
+ *   содержимого, а `measureLayout` читает узел таким, какой он есть сейчас;
  * - замер принимается, только пока контейнер всё ещё рисует тот же ключ, —
  *   запоздавший результат старой строки не портит новую;
  * - лишние замеры отсекаются до обращения в нативный слой: см.
@@ -84,9 +84,14 @@ export const ListItemContent = memo<IAnchorListItemContentProps>(
       runtime.perf.count("measure");
       const request = ++measureRequest.current;
 
-      // `measure` из layout effect читает уже закоммиченный нативный узел и не
+      const node = contentRef.current;
+
+      // Замер из layout effect читает уже закоммиченный нативный узел и не
       // добавляет ещё один кадр ожидания перед пересчётом виртуализации.
-      contentRef.current?.measure((_x, _y, width, height) => {
+      // Относительно самого узла — это размер его раскладки: `measure` умножил
+      // бы его на масштаб предков, и строки под уменьшенным экраном легли бы
+      // внахлёст.
+      node?.measureLayout(node, (_x, _y, width, height) => {
         if (request !== measureRequest.current) return;
 
         const size = getAxisSize(width, height, horizontal);

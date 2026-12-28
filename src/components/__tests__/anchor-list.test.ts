@@ -15,7 +15,7 @@ import type { IAnchorListProps } from "../../types";
 
 const mockPlatform = { OS: "ios" };
 const mockNative = {
-  measure: jest.fn(),
+  measureLayout: jest.fn(),
   scrollTo: jest.fn(),
   scrollToEnd: jest.fn(),
 };
