@@ -1,5 +1,19 @@
 # Changelog
 
+# [3.8.0](https://github.com/epifanovmd/anchor-list/compare/v3.7.0...v3.8.0) (2026-12-28)
+
+
+### Bug Fixes
+
+* **layout:** anchoredEndSpace учитывает подвал под якорем ([6f05f88](https://github.com/epifanovmd/anchor-list/commit/6f05f886e3e15008b37368e32a4435fe188f8c42))
+* **layout:** строка, поднятая anchoredEndSpace, стоит на месте, пока под ней растёт ответ ([b06b0a7](https://github.com/epifanovmd/anchor-list/commit/b06b0a724cb81ce8887cd7a38859e50c9f2488f0))
+* **mvcp:** список с шапкой не вздрагивает на её высоту при вставке, стоя в самом верху ([267ca30](https://github.com/epifanovmd/anchor-list/commit/267ca308927985efc61a5b70199e68b4739c1e08))
+
+
+### Features
+
+* **scroll:** growth: "follow" — лента ровно едет за растущей строкой у конца ([2a27246](https://github.com/epifanovmd/anchor-list/commit/2a2724656434f93de3a4eee4f305421be34b4f8d))
+
 # [3.7.0](https://github.com/epifanovmd/anchor-list/compare/v3.6.0...v3.7.0) (2026-12-26)
 
 
