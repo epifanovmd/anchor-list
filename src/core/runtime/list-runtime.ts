@@ -506,6 +506,7 @@ export class ListRuntime<TItem> {
       metrics: this.metrics,
       getConfig: () => this.props.anchoredEndSpace,
       getScrollLength: () => this.scrollLength,
+      getFooterSize: () => this.store.peek("footerSize") ?? 0,
     });
 
     this.initialOffset = new InitialOffsetResolver({
@@ -829,7 +830,10 @@ export class ListRuntime<TItem> {
 
   /** Замер подвала списка. */
   setFooterSize(size: number): void {
-    this.store.set("footerSize", size);
+    this.store.batch(() => {
+      this.store.set("footerSize", size);
+      this.endSpace.update();
+    });
   }
 
   /**

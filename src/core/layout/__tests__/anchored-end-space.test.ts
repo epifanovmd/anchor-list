@@ -23,6 +23,7 @@ const createSpace = (
     metrics,
     getConfig: () => state.config,
     getScrollLength: () => state.scrollLength,
+    getFooterSize: () => 0,
   });
 
   return { store, metrics, space, state };

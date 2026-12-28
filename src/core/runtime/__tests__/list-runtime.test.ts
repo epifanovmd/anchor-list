@@ -5902,6 +5902,15 @@ describe("ListRuntime — ответ, растущий у конца", () => {
     expect(store.peek("isWithinMaintainScrollAtEndThreshold")).toBe(true);
   });
 
+  it("подвал — тоже контент под якорем", () => {
+    const { store, runtime } = createAnswer(anchored);
+    const before = store.peek("anchoredEndSpaceSize") ?? 0;
+
+    runtime.setFooterSize(8);
+
+    expect(store.peek("anchoredEndSpaceSize")).toBe(before - 8);
+  });
+
   it("распорка сжимается вместе с ростом строки, а не следом", () => {
     const { store, runtime, getHeight } = createAnswer(anchored);
     const height = getHeight();

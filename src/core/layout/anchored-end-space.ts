@@ -7,6 +7,8 @@ export interface IAnchoredEndSpaceOptions {
   metrics: ListMetrics;
   getConfig: () => IAnchorListAnchoredEndSpace | undefined;
   getScrollLength: () => number;
+  /** Подвал лежит под якорем вместе со строками. */
+  getFooterSize: () => number;
 }
 
 /**
@@ -29,7 +31,8 @@ export class AnchoredEndSpace {
 
   /** Пересчитать размер распорки под текущую раскладку. */
   update(): void {
-    const { store, metrics, getConfig, getScrollLength } = this.options;
+    const { store, metrics, getConfig, getScrollLength, getFooterSize } =
+      this.options;
     const config = getConfig();
 
     if (!config) return;
@@ -40,7 +43,8 @@ export class AnchoredEndSpace {
 
     const anchorPosition = metrics.getPosition(config.anchorIndex);
     const { anchorOffset = 0, maxSize } = config;
-    const contentBelowAnchor = metrics.getTotalSize() - anchorPosition;
+    const contentBelowAnchor =
+      metrics.getTotalSize() - anchorPosition + getFooterSize();
     const needed = Math.max(
       0,
       getScrollLength() - contentBelowAnchor - anchorOffset,
