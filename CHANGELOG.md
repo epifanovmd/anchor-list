@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.8.1](https://github.com/epifanovmd/anchor-list/compare/v3.8.0...v3.8.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **layout:** строки не ложатся внахлёст, если список измерен под уменьшенным экраном ([3ecb04d](https://github.com/epifanovmd/anchor-list/commit/3ecb04d4a79aca8b897d5ccd3900230a37cf3bf7))
+
 # [3.8.0](https://github.com/epifanovmd/anchor-list/compare/v3.7.0...v3.8.0) (2026-12-28)
 
 
